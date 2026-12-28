@@ -17,7 +17,7 @@ use x11rb::{
     wrapper::ConnectionExt as _,
 };
 const FRAME: Duration = Duration::from_millis(25);
-x11rb::atom_manager! {pub Atoms: AtomsCookie{WM_PROTOCOLS,WM_DELETE_WINDOW,_NET_WM_NAME,UTF8_STRING,WM_NORMAL_HINTS,WM_SIZE_HINTS,}}
+x11rb::atom_manager! {pub Atoms: AtomsCookie{WM_PROTOCOLS,WM_DELETE_WINDOW,_NET_WM_NAME,_NET_WM_ICON,UTF8_STRING,WM_NORMAL_HINTS,WM_SIZE_HINTS,}}
 fn send(
     c: &impl Connection,
     win: u32,
@@ -75,6 +75,18 @@ fn send(
 fn rgb565(p: &[u8]) -> u16 {
     ((p[0] as u16 & 248) << 8) | ((p[1] as u16 & 252) << 3) | (p[2] as u16 >> 3)
 }
+/// `_NET_WM_ICON` data for the title bar and the taskbar: 16x16 and 32x32.
+fn window_icon() -> Vec<u32> {
+    let mut out = vec![];
+    for (side, argb) in [
+        (16, &include_bytes!("../assets/icon-16.argb")[..]),
+        (32, &include_bytes!("../assets/icon-32.argb")[..]),
+    ] {
+        out.extend([side, side]);
+        out.extend(argb.as_chunks().0.iter().map(|&p| u32::from_le_bytes(p)));
+    }
+    out
+}
 fn desktop(mut app: App) -> Result<()> {
     let (c, num) = x11rb::connect(None)?;
     let screen = &c.setup().roots[num];
@@ -129,6 +141,13 @@ fn desktop(mut app: App) -> Result<()> {
         AtomEnum::WM_CLASS,
         AtomEnum::STRING,
         b"rdrawen\0Rdrawen\0",
+    )?;
+    c.change_property32(
+        PropMode::REPLACE,
+        win,
+        atoms._NET_WM_ICON,
+        AtomEnum::CARDINAL,
+        &window_icon(),
     )?;
     let mut hints = [0; 18];
     hints[0] = 16 | 32;
