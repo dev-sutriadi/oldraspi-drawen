@@ -1,0 +1,40 @@
+name: Drawen ARMv6
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: drawen-${{ github.ref }}
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-dejavu-core qemu-user
+          rustup toolchain install 1.88.0 --profile minimal --target arm-unknown-linux-musleabihf
+          rustup override set 1.88.0
+      - name: Test and cross-compile
+        run: |
+          cargo test --locked
+          sh scripts/package.sh
+          qemu-arm -cpu arm1176 dist/rdrawen-armv6/rdrawen --preview examples/siklus-air.rdrawen dist/siklus-air.png
+          test -s dist/siklus-air.png
+      - name: Publish new version
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=v$(cargo metadata --format-version 1 --no-deps --locked | jq -r '.packages[0].version')
+          if gh release view "$tag" >/dev/null 2>&1; then exit 0; fi
+          gh release create "$tag" --target "$GITHUB_SHA" --title "Ruztpi Drawen $tag" \
+            --notes-file RELEASE.md dist/rdrawen-armv6.tar.gz dist/SHA256SUMS dist/siklus-air.png

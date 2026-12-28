@@ -1,11 +1,61 @@
 # Ruztpi Drawen
 
-Papan tulis vektor mandiri untuk Ruztpi OS. Nama perintah dan paket adalah `rdrawen`. Sasaran awal adalah Raspberry Pi 1 dan Zero ARMv6 hard-float, Alpine Linux, X11, RAM 256–512 MB.
+Papan tulis vektor mandiri untuk Raspberry Pi 1 dan Zero ARMv6 dengan Ruztpi OS, Alpine armhf dan X11. Digunakan untuk sketsa, penjelasan di kelas, diagram dan catatan. Ruztpi Paint tetap tersedia terpisah untuk penyuntingan piksel.
 
-## Catatan rancangan awal
+## Mencoba
 
-- Rust dengan x11rb dan rasterisasi CPU. Ikon alat digambar dari garis dan bidang. Keluaran X11 mendukung RGB565 dan TrueColor 24 bit.
-- Papan dapat digeser dan diperbesar. Goresan, bentuk, teks dan gambar tetap dapat dipilih serta dipindahkan. Ruztpi Paint tetap terpisah untuk penyuntingan piksel.
-- Input tekanan mengikuti sumbu Abs Pressure XInput 2. Mouse dan tablet yang hanya melaporkan koordinat menggunakan ketebalan tetap.
-- Setiap versi yang lolos uji diterbitkan melalui GitHub Actions. Pengemasan APK terpisah di apkrepo setelah rilis.
-- Referensi fungsi adalah [Drawy oleh KDE](https://apps.kde.org/drawy/). Kode dan ikon papan dibuat mandiri.
+Unduh arsip dan SHA256SUMS dari [Releases](https://github.com/dev-sutriadi/oldraspi-drawen/releases). Dari terminal desktop, jalankan perintah berikut di folder unduhan.
+
+```sh
+sha256sum -c SHA256SUMS
+tar xzf rdrawen-armv6.tar.gz
+cd rdrawen-armv6
+./rdrawen
+```
+
+Jalankan `./rdrawen siklus-air.rdrawen` untuk membuka papan contoh yang dapat disunting. Gunakan Ctrl+Shift+S untuk membuat salinan. Font DejaVu Sans harus terpasang (`sudo apk add font-dejavu`). Perintah `rdrawen` berlaku setelah program dipasang ke PATH.
+
+## Menggambar
+
+| Tombol | Fungsi |
+|---|---|
+| P, 1 sampai 5 | Pena dan ketebalan. Klik palet untuk memilih warna. |
+| V, Delete | Pilih objek, seret untuk memindahkan, hapus dengan Delete. Klik garis tepi untuk memilih bentuk. |
+| E atau klik kanan | Hapus satu objek utuh. |
+| L, A, R, O | Garis, panah, kotak, elips. |
+| T | Klik posisi, ketik satu baris lalu Enter. Ukuran teks mengikuti pilihan ketebalan. |
+| H atau seret tombol tengah | Geser papan ke segala arah. |
+| Roda mouse, +, -, 0 | Zoom 12,5–600 persen atau kembali ke 100 persen. |
+| G, F1, Esc | Kisi titik, bantuan, batal. |
+| Ctrl+Z, Ctrl+Y | Urung dan ulang. |
+| Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S | Baru, buka, simpan, simpan sebagai. |
+| Ctrl+I, Ctrl+E | Sisipkan PNG atau ekspor bagian yang terlihat tanpa kisi dan alat. |
+
+Dialog menerima nama atau jalur. Tab melengkapi kecocokan pertama, Ctrl+U mengosongkan kolom. Ekstensi ditambahkan bila belum ada. Berkas .rdrawen adalah JSON versi 1 yang menyertakan data PNG, posisi papan, skala dan tekanan titik. Versi awal belum menyediakan teks kaya, beberapa halaman atau perubahan ukuran objek.
+
+## Drawing pad
+
+Hubungkan tablet ke desktop X11. Program mencari sumbu **Abs Pressure** pada perangkat XInput 2 saat dibuka dan saat daftar perangkat berubah. Indikator sensor berarti sumbu tersebut terdeteksi. Untuk menguji, pilih P lalu 5 dan buat garis dengan tekanan perlahan meningkat. Gunakan V untuk menggeser goresan sebagai satu objek. Bila hanya posisi dan klik yang tersedia, pena bekerja dengan ketebalan tetap. Program tidak memasang driver. Dukungan XP-Pen bergantung pada model, kernel dan driver X11.
+
+Untuk diagnosis gunakan `xinput list` lalu `xinput list --long ID` jika alat xinput tersedia. Bandingkan dengan mode mouse `RDRAWEN_CORE=1 ./rdrawen`. Jangan menjalankan aplikasi sebagai root.
+
+## Desain dan pengujian
+
+Rust 1.88, x11rb, tiny-skia dan ab_glyph. Ikon alat digambar langsung. Buffer RGBA mengikuti ukuran jendela, sekitar 2,42 MiB pada 1004 × 632, dan dikirim dalam format X11 RGB565 atau TrueColor 24 bit. Angka ini hanya untuk satu buffer. Pembaruan goresan di tengah kanvas mengirim area yang berubah. Batas awal per papan berupa 3.000 objek, 180.000 titik, 3 megapiksel gabungan untuk gambar, dan berkas maksimal 16 MB. Riwayat berbagi objek tetap dengan batas 40 tahap serta estimasi biaya penyimpanan. Sasaran RAM perangkat 256–512 MB masih perlu pengujian pada perangkat fisik.
+
+```sh
+rustup target add arm-unknown-linux-musleabihf
+cargo test --locked
+sh scripts/package.sh
+qemu-arm -cpu arm1176 dist/rdrawen-armv6/rdrawen --preview examples/siklus-air.rdrawen contoh.png
+```
+
+Sembilan tes mencakup data tekanan sintetis, pembaruan parsial, zoom, bentuk, riwayat, pembatalan, konversi warna, dokumen rusak dan PNG. Uji lokal ARM1176 QEMU dengan X11 virtual 16 dan 24 bit mencakup input mouse, teks, kotak, simpan dan ekspor. Raspberry Pi fisik serta XP-Pen fisik belum diuji.
+
+## Rilis
+
+Workflow menguji dan membangun biner musl ARMv6 dari main, lalu membuat tag dan GitHub Release baru dari versi Cargo. Arsip memuat biner, contoh, dokumentasi, entri desktop serta ikon ARGB dan XPM. Pengemasan APK dan penandatanganan dikelola terpisah di [apkrepo](https://github.com/dev-sutriadi/apkrepo) setelah rilis.
+
+## Kredit
+
+Referensi fungsi [Drawy dari KDE](https://apps.kde.org/drawy/) dan [repositori Drawy](https://invent.kde.org/graphics/drawy). Implementasi Rust, contoh dan ikon dibuat untuk Drawen. Pendekatan X11 mengacu pada [Ruztpi Paint](https://github.com/dev-sutriadi/oldraspi-paint). Tidak ada aset atau kode sumber Drawy yang disalin.

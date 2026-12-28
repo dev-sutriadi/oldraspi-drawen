@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Ruztpi Drawen
+Comment=Papan tulis untuk sketsa, catatan dan diagram
+Comment[en]=Whiteboard for sketches, notes and diagrams
+Exec=rdrawen %f
+Icon=ruztpi-drawen
+Terminal=false
+Categories=Graphics;2DGraphics;VectorGraphics;Education;
