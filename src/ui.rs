@@ -41,6 +41,8 @@ pub enum Action {
 }
 use Action::*;
 struct Control(Area, Action, &'static str);
+/// Tool, pen colour and width, marker colour, width and style.
+type Choice = (Tool, (u32, usize), (u32, usize, marker::Style));
 fn contains((x, y, w, h): Area, p: Pt) -> bool {
     p[0] >= x as f32 && p[0] < (x + w) as f32 && p[1] >= y as f32 && p[1] < (y + h) as f32
 }
@@ -78,6 +80,8 @@ pub struct App {
     selected: Option<usize>,
     dialog: Option<Dialog>,
     overlay: Option<Overlay>,
+    /// The pixels an open dialog covers, to close it without drawing the board again.
+    under: Option<(Area, Vec<u8>)>,
     /// What waits until the save dialog has saved.
     then: Option<Action>,
     /// The left button is down.
@@ -125,6 +129,7 @@ impl App {
             selected: None,
             dialog: None,
             overlay: None,
+            under: None,
             then: None,
             held: false,
             last_click: None,
@@ -292,6 +297,8 @@ impl App {
         self.moving.clear();
         self.strips.clear();
         self.stale = false;
+        // Whatever an open dialog covers is drawn anew.
+        self.under = None;
         if let Some(Drag::Sketch(Item {
             mark: Mark::Highlight { points, style },
             at,
@@ -485,15 +492,8 @@ impl App {
                 areas.push(r);
             }
         }
-        let (w, h) = self.size();
-        let bar = (3, h - 23, w - 300, 21);
-        Draw {
-            pix: &mut self.pix,
-            font: &self.font,
-        }
-        .rect(bar, FACE);
-        self.draw_status();
-        areas.push(bar);
+        self.redraw_status();
+        areas.append(&mut self.strips);
         areas
     }
     fn draw_status(&mut self) {
@@ -566,20 +566,7 @@ impl App {
             g.line([22., 28.], [31., 18.], 2., WHITE);
             g.text(35, 14, "Ruztpi Drawen", 15., WHITE);
         }
-        let marker = self.tool == Tool::Marker;
-        let color = if marker {
-            self.marker.color
-        } else {
-            self.color
-        };
-        if marker && w >= 790 {
-            g.text(219, h - 51, "Transparansi", 15., INK);
-        }
-        if marker && w >= 890 {
-            g.text(w - 264, h - 51, "Tebal (px)", 15., INK);
-        }
-        g.rect((8, h - 59, 35, 31), color);
-        g.bevel((8, h - 59, 35, 31), true);
+        self.draw_swatch_labels();
         for Control(area, a, t) in controls {
             self.draw_control(area, a, t, &v);
         }
@@ -654,6 +641,78 @@ impl App {
             }
         }
         self.draw_overlay();
+    }
+    /// The current colour and the marker's captions beside the swatches.
+    fn draw_swatch_labels(&mut self) {
+        let (w, h) = self.size();
+        let marker = self.tool == Tool::Marker;
+        let color = if marker {
+            self.marker.color
+        } else {
+            self.color
+        };
+        let mut g = Draw {
+            pix: &mut self.pix,
+            font: &self.font,
+        };
+        if marker && w >= 790 {
+            g.text(219, h - 51, "Transparansi", 15., INK);
+        }
+        if marker && w >= 890 {
+            g.text(w - 264, h - 51, "Tebal (px)", 15., INK);
+        }
+        g.rect((8, h - 59, 35, 31), color);
+        g.bevel((8, h - 59, 35, 31), true);
+    }
+    /// What the toolbars show of the current tool.
+    fn choice(&self) -> Choice {
+        (
+            self.tool,
+            (self.color, self.width),
+            (self.marker.color, self.marker.width, self.marker.style),
+        )
+    }
+    /// Redraws the parts of the toolbars that differ from `before`. The board is not touched.
+    fn retool(&mut self, before: Choice, swatches: bool) {
+        let (w, h) = self.size();
+        let v = self.view();
+        if before.0 != self.tool {
+            for Control(r, a, t) in self.controls() {
+                if a == Use(before.0) || a == Use(self.tool) {
+                    self.draw_control(r, a, t, &v);
+                    self.strips.push(r);
+                }
+            }
+        }
+        let marker_changed = (before.0 == Tool::Marker) != (self.tool == Tool::Marker);
+        let now = self.choice();
+        if swatches || marker_changed || before.1 != now.1 || before.2 != now.2 {
+            let strip = (0, h - 62, w, 38);
+            Draw {
+                pix: &mut self.pix,
+                font: &self.font,
+            }
+            .rect(strip, FACE);
+            self.draw_swatch_labels();
+            for Control(r, a, t) in self.controls() {
+                if r.1 >= strip.1 {
+                    self.draw_control(r, a, t, &v);
+                }
+            }
+            self.strips.push(strip);
+        }
+        self.redraw_status();
+    }
+    fn redraw_status(&mut self) {
+        let (w, h) = self.size();
+        let bar = (3, h - 23, w - 300, 21);
+        Draw {
+            pix: &mut self.pix,
+            font: &self.font,
+        }
+        .rect(bar, FACE);
+        self.draw_status();
+        self.strips.push(bar);
     }
     fn draw_control(&mut self, area: Area, a: Action, t: &str, v: &View) {
         if a == Palette {
@@ -783,6 +842,35 @@ impl App {
         Ok(())
     }
     pub fn action(&mut self, a: Action) {
+        // Choosing a tool or colour, or opening a dialog, leaves the board as it is.
+        let clean = !self.full && self.dialog.is_none() && self.drag.is_none();
+        let choosing = matches!(
+            a,
+            Use(_) | Action::Color(_) | Width(_) | Transparency(_) | Nib(_)
+        );
+        let opening = matches!(a, Palette | Open | Insert | Export | SaveAs)
+            || a == Save && self.file.is_none()
+            || self.dirty && matches!(a, New | Open | Quit);
+        if clean && (opening || choosing && self.selected.is_none()) {
+            let before = self.choice();
+            let message = !std::mem::take(&mut self.message).is_empty();
+            self.mask = None;
+            if choosing {
+                self.execute(a);
+                self.retool(before, false);
+                return;
+            }
+            if self.dirty && matches!(a, New | Open | Quit) {
+                self.ask_save(a);
+            } else {
+                self.execute(a);
+            }
+            if message {
+                self.redraw_status();
+            }
+            self.show_overlay();
+            return;
+        }
         self.full = true;
         self.message.clear();
         self.mask = None;

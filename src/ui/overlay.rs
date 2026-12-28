@@ -131,6 +131,7 @@ impl App {
                 self.colors[i]
             };
             self.overlay = Some(Overlay::Color(Box::new(ColorDialog::new(color)), Some(i)));
+            self.show_overlay();
         }
     }
 
@@ -197,6 +198,7 @@ impl App {
             Some(_) => (x - 3, y - TITLE - 3, w + 6, h + TITLE + 6),
             None => (x - 2, y - 2, w + 4, h + 4),
         };
+        self.keep_under(outer);
         let mut g = Draw {
             pix: &mut self.pix,
             font: &self.font,
@@ -230,6 +232,44 @@ impl App {
             }
         }
         Some(outer)
+    }
+
+    /// Saves what the dialog will cover; a dialog of another size first gives back its own.
+    fn keep_under(&mut self, area: Area) {
+        let (w, h) = self.size();
+        let area = intersect(area, (0, 0, w, h));
+        if self.under.as_ref().is_some_and(|u| u.0 == area) {
+            return;
+        }
+        self.uncover();
+        let (x, y, aw, ah) = area;
+        let mut saved = Vec::with_capacity((aw * ah * 4) as usize);
+        for row in y..y + ah {
+            let at = (row * w + x) as usize * 4;
+            saved.extend_from_slice(&self.pix.data()[at..at + aw as usize * 4]);
+        }
+        self.under = Some((area, saved));
+    }
+
+    fn uncover(&mut self) {
+        let Some(((x, y, aw, ah), saved)) = self.under.take() else {
+            return;
+        };
+        let (w, _) = self.size();
+        for (line, row) in saved.chunks_exact(aw.max(1) as usize * 4).zip(y..y + ah) {
+            let at = (row * w + x) as usize * 4;
+            self.pix.data_mut()[at..at + line.len()].copy_from_slice(line);
+        }
+        self.add_damage((x, y, aw, ah));
+    }
+
+    /// Draws a dialog that was just opened, unless the whole window is drawn anyway.
+    pub(super) fn show_overlay(&mut self) {
+        if !self.full {
+            if let Some(area) = self.draw_overlay() {
+                self.add_damage(area);
+            }
+        }
     }
 
     /// Repaints only the dialog after an event that changed nothing else.
@@ -331,9 +371,11 @@ impl App {
     }
 
     pub(super) fn close_overlay(&mut self) {
+        if !self.full {
+            self.uncover();
+        }
         self.overlay = None;
         self.then = None;
-        self.full = true;
     }
 
     fn told(&mut self, told: Told) {
@@ -341,7 +383,12 @@ impl App {
             Told::Stay => self.refresh_overlay(),
             Told::Close => self.close_overlay(),
             Told::Color(c) => {
-                if let Some(Overlay::Color(_, Some(i))) = self.overlay {
+                let before = self.choice();
+                let swatch = match self.overlay {
+                    Some(Overlay::Color(_, slot)) => slot,
+                    _ => None,
+                };
+                if let Some(i) = swatch {
                     self.set_swatch(i, c);
                 }
                 if self.tool == Tool::Marker {
@@ -349,7 +396,10 @@ impl App {
                 } else {
                     self.color = c
                 }
-                self.close_overlay()
+                self.close_overlay();
+                if !self.full {
+                    self.retool(before, swatch.is_some());
+                }
             }
             Told::MoreColors => {
                 let current = if self.tool == Tool::Marker {
@@ -358,8 +408,9 @@ impl App {
                     self.color
                 };
                 self.overlay = Some(Overlay::Color(Box::new(ColorDialog::new(current)), None));
-                self.full = true
+                self.show_overlay()
             }
+            Told::Answer(Answer::Cancel, _) => self.close_overlay(),
             Told::Answer(answer, action) => {
                 self.overlay = None;
                 self.full = true;

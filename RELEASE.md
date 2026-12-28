@@ -1,7 +1,7 @@
-## Kotak dan elips lebih lancar, penghapus bisa diseret
+## Ganti alat dan warna lebih cepat
 
-- Saat menarik garis, panah, kotak atau elips, layar hanya diperbarui di sepanjang garis tepinya.
-- Tahan penghapus (atau tombol kanan) lalu seret untuk menghapus semua objek yang dilewati. Satu kali Urung mengembalikannya.
+- Memilih alat, warna, ketebalan, dan transparansi hanya menggambar ulang bagian bilah yang berubah.
+- Membuka dan menutup palet serta dialog tidak lagi menggambar ulang papan.
 
 ## Coba versi ARMv6
 

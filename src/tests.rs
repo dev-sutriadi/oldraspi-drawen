@@ -518,3 +518,61 @@ fn saving_two_files_at_once() {
     assert!(writers.into_iter().all(|t| t.join().is_ok()));
     fs::remove_dir_all(dir).unwrap();
 }
+/// After `step` the screen matches a full drawing, without the board being drawn again.
+fn partial(a: &mut App, screen: &mut Pixmap, what: &str, step: impl FnOnce(&mut App)) {
+    step(a);
+    assert!(!a.full, "{what} draws the whole board");
+    send_to(screen, a);
+    let mut fresh = app();
+    std::mem::swap(&mut fresh.pix, &mut a.pix);
+    a.pix = fresh.pix.clone();
+    a.render();
+    assert!(
+        screen.data() == a.pix.data(),
+        "{what} leaves the screen wrong"
+    );
+    a.damage = None;
+}
+#[test]
+fn tools_colours_and_dialogs_do_not_redraw_the_board() {
+    let mut a = app();
+    stroke(&mut a);
+    a.render();
+    a.damage = None;
+    let mut screen = a.pix.clone();
+    let s = &mut screen;
+    let k = |c: char| move |a: &mut App| a.key(c as u32, false, false);
+    partial(&mut a, s, "eraser", k('e'));
+    partial(&mut a, s, "marker", k('m'));
+    partial(&mut a, s, "marker colour", |a| a.action(Color(2)));
+    partial(&mut a, s, "marker width", k('4'));
+    partial(&mut a, s, "transparency", |a| a.action(Transparency(75)));
+    partial(&mut a, s, "pen", k('p'));
+    partial(&mut a, s, "swatch", |a| click(a, [95., 456.]));
+    partial(&mut a, s, "width", k('5'));
+    partial(&mut a, s, "palette", k('c'));
+    partial(&mut a, s, "palette hover", |a| a.motion([60., 330.], 1.));
+    partial(&mut a, s, "palette closed", |a| a.key(0xff1b, false, false));
+    partial(&mut a, s, "palette again", k('c'));
+    partial(&mut a, s, "more colours", |a| {
+        a.key(0xff57, false, false);
+        a.key(0xff0d, false, false);
+    });
+    partial(&mut a, s, "chosen colour", |a| a.key(0xff0d, false, false));
+    partial(&mut a, s, "save as", |a| a.action(SaveAs));
+    partial(&mut a, s, "dialog closed", |a| a.key(0xff1b, false, false));
+    partial(&mut a, s, "unsaved question", |a| a.action(New));
+    partial(&mut a, s, "question closed", |a| {
+        a.key(0xff1b, false, false)
+    });
+    partial(&mut a, s, "swatch dialog", |a| {
+        click(a, [95., 456.]);
+        click(a, [95., 456.]);
+    });
+    partial(&mut a, s, "swatch changed", |a| {
+        for c in "445566".chars() {
+            a.key(c as u32, false, false);
+        }
+        a.key(0xff0d, false, false);
+    });
+}
