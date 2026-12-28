@@ -158,6 +158,27 @@ impl Draw<'_> {
             return;
         }
         match &it.mark {
+            Mark::Area(runs) => {
+                let (pw, ph) = (self.pix.width() as i32, self.pix.height() as i32);
+                let rgb = [(c >> 16) as u8, (c >> 8) as u8, c as u8, 255];
+                let data = self.pix.data_mut();
+                for &[x, y, n] in runs {
+                    let edge = |o: f32, k: u32, max: i32| {
+                        ((o + k as f32 * w).round() as i32).clamp(0, max)
+                    };
+                    let (left, right) = (
+                        edge(a[0], x.into(), pw),
+                        edge(a[0], u32::from(x) + u32::from(n), pw),
+                    );
+                    for row in edge(a[1], y.into(), ph)..edge(a[1], u32::from(y) + 1, ph) {
+                        let from = (row * pw + left) as usize * 4;
+                        let to = (row * pw + right) as usize * 4;
+                        for p in data[from..to].chunks_exact_mut(4) {
+                            p.copy_from_slice(&rgb);
+                        }
+                    }
+                }
+            }
             Mark::Highlight { points, style } => {
                 let mut mask = crate::marker::Mask::new(self.pix, c, w, *style);
                 mask.stroke(self.pix, a, v.zoom, points)

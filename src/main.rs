@@ -1,10 +1,14 @@
 mod board;
 mod draw;
+mod fill;
 mod marker;
 mod pen;
 mod ui;
 use board::Result;
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 use tiny_skia::Pixmap;
 use ui::{Action, App};
 use x11rb::{
@@ -12,6 +16,7 @@ use x11rb::{
     protocol::{xproto::*, Event},
     wrapper::ConnectionExt as _,
 };
+const FRAME: Duration = Duration::from_millis(25);
 x11rb::atom_manager! {pub Atoms: AtomsCookie{WM_PROTOCOLS,WM_DELETE_WINDOW,_NET_WM_NAME,UTF8_STRING,WM_NORMAL_HINTS,WM_SIZE_HINTS,}}
 fn send(
     c: &impl Connection,
@@ -24,15 +29,12 @@ fn send(
     if app.full {
         app.render()
     }
-    let mut updates = [app.damage.take(), None, None];
-    if app.chrome {
-        app.render_chrome();
-        app.chrome = false;
-        let (w, h) = (app.pix.width() as i32, app.pix.height() as i32);
-        updates[1] = Some((0, 0, w, ui::TOP));
-        updates[2] = Some((0, h - ui::FOOT, w, ui::FOOT));
+    let mut updates = vec![];
+    updates.extend(app.damage.take());
+    if app.status {
+        updates.extend(app.render_status());
     }
-    for (x, y, w, h) in updates.into_iter().flatten() {
+    for (x, y, w, h) in updates {
         let row = (w as usize * bpp + 3) & !3;
         let rows = (60000 / row).max(1).min(h as usize);
         let mut buf = vec![0; rows * row];
@@ -149,7 +151,8 @@ fn desktop(mut app: App) -> Result<()> {
                     | EventMask::BUTTON_PRESS
                     | EventMask::BUTTON_RELEASE
                     | EventMask::BUTTON1_MOTION
-                    | EventMask::BUTTON2_MOTION,
+                    | EventMask::BUTTON2_MOTION
+                    | EventMask::POINTER_MOTION,
             ),
         )?;
     }
@@ -159,8 +162,18 @@ fn desktop(mut app: App) -> Result<()> {
     let mut map = keyboard()?.reply()?;
     c.map_window(win)?;
     let mut title = String::new();
+    let mut shown = Instant::now() - FRAME;
     while !app.close {
-        if app.full || app.chrome || app.damage.is_some() {
+        let pending = app.full || app.status || app.damage.is_some();
+        // At most one screen update per frame; samples that arrive meanwhile are all kept.
+        let wait = FRAME.saturating_sub(shown.elapsed());
+        let mut queued = None;
+        if pending && !wait.is_zero() {
+            std::thread::sleep(wait);
+            queued = c.poll_for_event()?;
+        }
+        if pending && queued.is_none() {
+            shown = Instant::now();
             let t = app.title();
             if title != t {
                 c.change_property8(
@@ -182,7 +195,10 @@ fn desktop(mut app: App) -> Result<()> {
             send(&c, win, gc, &mut app, depth, bpp)?;
             c.flush()?;
         }
-        let mut event = c.wait_for_event()?;
+        let mut event = match queued {
+            Some(event) => event,
+            None => c.wait_for_event()?,
+        };
         for _count in 0..128 {
             match event {
                 Event::Expose(e) if e.count == 0 => {

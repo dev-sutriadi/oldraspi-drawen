@@ -153,6 +153,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
+name = "memmap2"
+version = "0.9.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6b0ca1155a9ecc25aa12e8313a119f32edf0255fea2f44839c4ac0a12b2ac157"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "miniz_oxide"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -214,10 +223,11 @@ dependencies = [
 
 [[package]]
 name = "rdrawen"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ab_glyph",
  "base64",
+ "ruztpi-dialog",
  "serde",
  "serde_json",
  "tiny-skia",
@@ -235,6 +245,57 @@ dependencies = [
  "libc",
  "linux-raw-sys",
  "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "ruztpi-bidi"
+version = "0.11.0"
+source = "git+https://github.com/dev-sutriadi/oldraspi-common?tag=v0.12.0#5f5933e75735a3f389177d30976fb1fa87947c16"
+dependencies = [
+ "unicode-bidi",
+]
+
+[[package]]
+name = "ruztpi-dialog"
+version = "0.12.0"
+source = "git+https://github.com/dev-sutriadi/oldraspi-common?tag=v0.12.0#5f5933e75735a3f389177d30976fb1fa87947c16"
+dependencies = [
+ "ruztpi-bidi",
+ "ruztpi-field",
+ "ruztpi-icons",
+ "ruztpi-text",
+ "ruztpi-ui",
+]
+
+[[package]]
+name = "ruztpi-field"
+version = "0.11.0"
+source = "git+https://github.com/dev-sutriadi/oldraspi-common?tag=v0.12.0#5f5933e75735a3f389177d30976fb1fa87947c16"
+dependencies = [
+ "ruztpi-bidi",
+ "x11rb",
+]
+
+[[package]]
+name = "ruztpi-icons"
+version = "0.8.0"
+source = "git+https://github.com/dev-sutriadi/oldraspi-common?tag=v0.12.0#5f5933e75735a3f389177d30976fb1fa87947c16"
+
+[[package]]
+name = "ruztpi-text"
+version = "0.8.0"
+source = "git+https://github.com/dev-sutriadi/oldraspi-common?tag=v0.12.0#5f5933e75735a3f389177d30976fb1fa87947c16"
+
+[[package]]
+name = "ruztpi-ui"
+version = "0.11.0"
+source = "git+https://github.com/dev-sutriadi/oldraspi-common?tag=v0.12.0#5f5933e75735a3f389177d30976fb1fa87947c16"
+dependencies = [
+ "ab_glyph",
+ "memmap2",
+ "ruztpi-bidi",
+ "ruztpi-icons",
+ "ruztpi-text",
 ]
 
 [[package]]
@@ -344,6 +405,12 @@ name = "ttf-parser"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
+
+[[package]]
+name = "unicode-bidi"
+version = "0.3.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c1cb5db39152898a79168971543b1cb5020dff7fe43c8dc468b0885f5e29df5"
 
 [[package]]
 name = "unicode-ident"

@@ -52,6 +52,8 @@ Setiap sorotan bisa dipindahkan dengan V atau dihapus dengan E tanpa merusak isi
 | P, 1 sampai 5 | Pena dan ketebalan. Klik palet untuk memilih warna. |
 | V, Delete | Pilih objek, seret untuk memindahkan, hapus dengan Delete. Klik garis tepi untuk memilih bentuk. |
 | E atau klik kanan | Hapus satu objek utuh. |
+| B | Ember. Klik untuk mengisi area sewarna di bagian kanvas yang terlihat. |
+| C atau kotak warna di kiri bawah | Palet warna, dengan Warna lain untuk warna bebas. |
 | L, A, R, O | Garis, panah, kotak, elips. |
 | T | Klik posisi, ketik satu baris lalu Enter. Ukuran teks mengikuti pilihan ketebalan. |
 | H atau seret tombol tengah | Geser papan ke segala arah. |
@@ -61,7 +63,7 @@ Setiap sorotan bisa dipindahkan dengan V atau dihapus dengan E tanpa merusak isi
 | Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S | Baru, buka, simpan, simpan sebagai. |
 | Ctrl+I, Ctrl+E | Sisipkan PNG atau ekspor bagian yang terlihat tanpa kisi dan alat. |
 
-Dialog menerima nama atau jalur. Tab melengkapi kecocokan pertama, Ctrl+U mengosongkan kolom. Ekstensi ditambahkan bila belum ada. Berkas .rdrawen adalah JSON versi 1 yang menyertakan data PNG, posisi papan, skala dan tekanan titik. Versi awal belum menyediakan teks kaya, beberapa halaman atau perubahan ukuran objek.
+Dialog Buka, Simpan, Simpan perubahan dan palet warna sama dengan aplikasi Ruztpi lain (`ruztpi-dialog` dari [oldraspi-common](https://github.com/dev-sutriadi/oldraspi-common)). Ekstensi ditambahkan bila belum ada. Berkas .rdrawen adalah JSON versi 1 yang menyertakan data PNG, posisi papan, skala dan tekanan titik. Versi awal belum menyediakan teks kaya, beberapa halaman atau perubahan ukuran objek.
 
 ## Drawing pad
 
@@ -71,7 +73,7 @@ Untuk diagnosis gunakan `xinput list` lalu `xinput list --long ID` jika alat xin
 
 ## Desain dan pengujian
 
-Rust 1.88, x11rb, tiny-skia dan ab_glyph. Ikon alat digambar langsung. Buffer RGBA mengikuti ukuran jendela, sekitar 2,42 MiB pada 1004 × 632, dan dikirim dalam format X11 RGB565 atau TrueColor 24 bit. Angka ini hanya untuk satu buffer. Pembaruan goresan di tengah kanvas mengirim area yang berubah. Batas awal per papan berupa 3.000 objek, 180.000 titik, 3 megapiksel gabungan untuk gambar, dan berkas maksimal 16 MB. Riwayat berbagi objek tetap dengan batas 40 tahap serta estimasi biaya penyimpanan. Sasaran RAM perangkat 256–512 MB masih perlu pengujian pada perangkat fisik.
+Rust 1.88, x11rb, tiny-skia, ab_glyph dan ruztpi-dialog. Semuanya terkompilasi ke dalam biner. Ikon alat digambar langsung. Buffer RGBA mengikuti ukuran jendela, sekitar 2,42 MiB pada 1004 × 632, dan dikirim dalam format X11 RGB565 atau TrueColor 24 bit. Angka ini hanya untuk satu buffer. Pembaruan goresan di tengah kanvas mengirim area yang berubah. Batas awal per papan berupa 3.000 objek, 180.000 titik, 3 megapiksel gabungan untuk gambar, dan berkas maksimal 16 MB. Riwayat berbagi objek tetap dengan batas 40 tahap serta estimasi biaya penyimpanan. Sasaran RAM perangkat 256–512 MB masih perlu pengujian pada perangkat fisik.
 
 ```sh
 rustup target add arm-unknown-linux-musleabihf
@@ -82,7 +84,9 @@ qemu-arm -cpu arm1176 dist/rdrawen-armv6/rdrawen --preview examples/stabilo.rdra
 
 Stabilo menggunakan satu bit per piksel untuk menandai area yang sudah diwarnai dalam satu sapuan, sekitar 77,5 KiB pada 1004 × 632. Tidak ada dependensi tambahan.
 
-Empat belas tes mencakup ujung stabilo, transparansi, tampilan kecil, data tekanan sintetis, pembaruan parsial, zoom, bentuk, riwayat, pembatalan, konversi warna, dokumen rusak dan PNG. Uji lokal ARM1176 QEMU dengan X11 virtual 16 dan 24 bit mencakup input mouse, teks, kotak, stabilo, simpan dan ekspor. Raspberry Pi fisik serta XP-Pen fisik belum diuji.
+Isian ember disimpan sebagai deretan garis mendatar pada skala saat diisi. Berkas yang berisi isian memerlukan Drawen 0.3.0 atau lebih baru. Saat menggambar di layar, pembaruan dibatasi sekitar 40 kali per detik, sedangkan semua sampel pena tetap dicatat.
+
+Tes mencakup ember, dialog bersama, palet, goresan di tepi, penyeretan, ujung stabilo, transparansi, tampilan kecil, data tekanan sintetis, pembaruan parsial, zoom, bentuk, riwayat, pembatalan, konversi warna, dokumen rusak dan PNG. Uji lokal ARM1176 QEMU dengan X11 virtual 16 dan 24 bit mencakup input mouse, teks, kotak, stabilo, simpan dan ekspor. Raspberry Pi fisik serta XP-Pen fisik belum diuji.
 
 ## Rilis
 

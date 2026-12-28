@@ -18,10 +18,10 @@ fn ink_update_equals_full_render() {
     a.render();
     a.damage = None;
     stroke(&mut a);
-    assert!(!a.full && a.chrome);
+    assert!(!a.full && a.status);
     let (_, _, w, h) = a.damage.unwrap();
     assert!(w < 110 && h < 70);
-    a.render_chrome();
+    a.render_status();
     let quick = a.pix.clone();
     a.render();
     assert!(quick.data() == a.pix.data());
@@ -81,7 +81,7 @@ fn cancel_preserves_unsaved_work() {
     a.action(Cancel);
     assert_eq!(a.board.objects.len(), 1);
     a.action(New);
-    a.action(Accept);
+    a.key('t' as u32, false, false); // "Tidak": discard
     assert!(a.board.objects.is_empty());
 }
 #[test]
@@ -193,10 +193,10 @@ fn marker_fast_path_matches_full_render_and_keeps_pen_settings() {
         a.render();
         a.damage = None;
         stroke(&mut a);
-        assert!(a.chrome && !a.full);
+        assert!(a.status && !a.full);
         let (_, _, w, h) = a.damage.unwrap();
         assert!(w < 150 && h < 100);
-        a.render_chrome();
+        a.render_status();
         let fast = a.pix.clone();
         a.render();
         assert!(fast.data() == a.pix.data());
@@ -258,4 +258,143 @@ fn marker_controls_fit_small_screens() {
     };
     assert_eq!(style.tip, marker::Tip::Round);
     assert_eq!(style.transparency, 75);
+}
+
+fn click(a: &mut App, p: [f32; 2]) {
+    a.press(p, 1, 1.);
+    a.release(p, 1);
+}
+fn type_name(a: &mut App, name: &str) {
+    a.key('u' as u32, true, false);
+    for c in name.chars() {
+        a.key(c as u32, false, false);
+    }
+    a.key(0xff0d, false, false);
+}
+/// A frame of the full render equals what the partial updates left on screen.
+fn matches_full_render(a: &mut App) {
+    let partial = a.pix.clone();
+    a.render();
+    assert!(partial.data() == a.pix.data());
+}
+#[test]
+fn bucket_fills_a_closed_shape_only() -> Result<()> {
+    let mut a = app();
+    a.action(Use(Tool::Box));
+    a.press([200., 150.], 1, 1.);
+    a.release([300., 250.], 1);
+    a.action(Use(Tool::Fill));
+    a.action(Color(5));
+    a.render();
+    click(&mut a, [250., 200.]);
+    a.render();
+    let fill = [0xe8, 0x52, 0x39];
+    assert_eq!(rgb(&a.pix, 250, 200), fill);
+    assert_eq!(rgb(&a.pix, 203, 153), fill);
+    assert_eq!(rgb(&a.pix, 320, 201), [255; 3]);
+    assert_eq!(a.board.objects.len(), 2);
+    // The same colour again adds nothing.
+    click(&mut a, [250., 200.]);
+    assert_eq!(a.board.objects.len(), 2);
+    let path = std::env::temp_dir().join(format!("fill-{}.rdrawen", std::process::id()));
+    a.board.save(&path)?;
+    let b = Board::load(&path)?;
+    fs::remove_file(path)?;
+    assert_eq!(b.objects.len(), 2);
+    assert_eq!(b.hit([250. - 48., 200. - 44.]), Some(1));
+    a.action(Undo);
+    a.render();
+    assert_eq!(rgb(&a.pix, 250, 200), [255; 3]);
+    Ok(())
+}
+#[test]
+fn shared_dialogs_save_and_open() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!("rdrawen-dialog-{}", std::process::id()));
+    fs::create_dir(&dir)?;
+    let path = dir.join("kelas.rdrawen");
+    let mut a = app();
+    stroke(&mut a);
+    a.file = Some(dir.join("x.rdrawen"));
+    a.action(SaveAs);
+    type_name(&mut a, "kelas");
+    assert_eq!(a.file.as_deref(), Some(path.as_path()));
+    assert!(Board::load(&path)?.objects.len() == 1);
+    a.action(New);
+    assert!(a.board.objects.is_empty());
+    a.file = Some(dir.join("x.rdrawen"));
+    a.action(Open);
+    type_name(&mut a, "kelas.rdrawen");
+    assert_eq!(a.board.objects.len(), 1);
+    // Unsaved work, then "Yes": saved before the new board replaces it.
+    stroke(&mut a);
+    a.action(New);
+    a.key('y' as u32, false, false);
+    assert!(a.board.objects.is_empty());
+    assert_eq!(Board::load(&path)?.objects.len(), 2);
+    fs::remove_dir_all(dir)?;
+    Ok(())
+}
+#[test]
+fn palette_and_other_colours() {
+    let mut a = app();
+    a.render();
+    click(&mut a, [20., 450.]);
+    a.key(0xff50, false, false); // first swatch: black
+    a.key(0xff53, false, false);
+    a.key(0xff0d, false, false);
+    stroke(&mut a);
+    assert_eq!(a.board.objects[0].color, 0x993300);
+    a.key('c' as u32, false, false);
+    a.key(0xff57, false, false); // "More colours"
+    a.key(0xff0d, false, false);
+    for c in "12ab34".chars() {
+        a.key(c as u32, false, false);
+    }
+    a.key(0xff0d, false, false);
+    stroke(&mut a);
+    assert_eq!(a.board.objects[1].color, 0x12ab34);
+}
+#[test]
+fn stroke_along_the_edge_stays_partial() {
+    for tool in [Tool::Pen, Tool::Marker] {
+        let mut a = app();
+        a.action(Use(tool));
+        a.action(Width(4));
+        a.render();
+        a.damage = None;
+        a.press([60., 50.], 1, 1.);
+        for p in [
+            [20., 60.],
+            [200., 20.],
+            [799., 300.],
+            [820., 460.],
+            [300., 433.],
+        ] {
+            a.motion(p, 1.);
+            assert!(!a.full);
+        }
+        a.release([300., 433.], 1);
+        a.render_status();
+        matches_full_render(&mut a);
+    }
+}
+#[test]
+fn dragging_redraws_only_the_object() {
+    let mut a = app();
+    stroke(&mut a);
+    for tool in [Tool::Box, Tool::Arrow, Tool::Pick] {
+        a.action(Use(tool));
+        a.render();
+        a.damage = None;
+        a.press([150., 130.], 1, 1.);
+        a.render();
+        a.damage = None;
+        a.motion([500., 300.], 1.);
+        a.motion([230., 200.], 1.);
+        assert!(!a.full);
+        let (_, _, w, h) = a.damage.unwrap();
+        assert!(w < 752 && h < 390);
+        matches_full_render(&mut a);
+        a.release([230., 200.], 1);
+    }
 }
