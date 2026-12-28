@@ -1,7 +1,6 @@
-## Ganti alat dan warna lebih cepat
+## Ember lebih cepat
 
-- Memilih alat, warna, ketebalan, dan transparansi hanya menggambar ulang bagian bilah yang berubah.
-- Membuka dan menutup palet serta dialog tidak lagi menggambar ulang papan.
+- Mengisi warna tidak lagi menggambar ulang seluruh papan sebelum dan sesudahnya, dan pencarian areanya lebih ringan.
 
 ## Coba versi ARMv6
 

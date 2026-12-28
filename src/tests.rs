@@ -576,3 +576,34 @@ fn tools_colours_and_dialogs_do_not_redraw_the_board() {
         a.key(0xff0d, false, false);
     });
 }
+#[test]
+fn bucket_paints_the_window_without_drawing_the_board_again() {
+    let mut a = app();
+    a.action(Use(Tool::Oval));
+    a.press([200., 120.], 1, 1.);
+    a.release([420., 300.], 1);
+    stroke(&mut a);
+    a.action(Use(Tool::Fill));
+    a.render();
+    a.damage = None;
+    let mut screen = a.pix.clone();
+    // Inside the ellipse, outside it, and over a fill again in another colour.
+    for (p, color) in [([310., 210.], 5), ([600., 100.], 7), ([310., 210.], 9)] {
+        a.action(Color(color));
+        send_to(&mut screen, &mut a);
+        let count = a.board.objects.len();
+        click(&mut a, p);
+        assert!(!a.full);
+        assert_eq!(a.board.objects.len(), count + 1);
+        send_to(&mut screen, &mut a);
+        a.render();
+        assert!(screen.data() == a.pix.data());
+        a.damage = None;
+    }
+    // No grid dot is left as a hole in the filled background.
+    for y in 50..420 {
+        for x in 500..790 {
+            assert_eq!(rgb(&a.pix, x, y), [0xff, 0xc3, 0x35]);
+        }
+    }
+}

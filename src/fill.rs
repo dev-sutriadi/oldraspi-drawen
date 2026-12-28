@@ -7,73 +7,103 @@ const TOLERANCE: u8 = 48;
 
 /// Runs `[x, y, length]` in pixels of `pix`, for the area around `seed` inside `bounds`.
 /// The area is grown by one pixel so no light fringe stays along anti-aliased lines.
-pub fn region(pix: &Pixmap, (left, top, width, height): Area, seed: (i32, i32)) -> Vec<[i32; 3]> {
+/// `through` is a colour that counts as background, such as the grid dots on white.
+pub fn region(
+    pix: &Pixmap,
+    (left, top, width, height): Area,
+    seed: (i32, i32),
+    through: Option<[u8; 3]>,
+) -> Vec<[i32; 3]> {
     let (w, h) = (width.max(0) as usize, height.max(0) as usize);
     let (sx, sy) = (seed.0 - left, seed.1 - top);
     if sx < 0 || sy < 0 || sx >= width || sy >= height {
         return vec![];
     }
     let stride = pix.width() as usize;
-    let data = pix.data();
-    let rgb = |x: usize, y: usize| {
-        let i = ((y + top as usize) * stride + x + left as usize) * 4;
-        [data[i], data[i + 1], data[i + 2]]
+    // One word per pixel: most pixels are exactly the clicked colour or plainly not.
+    let data: &[[u8; 4]] = pix.data().as_chunks().0;
+    let row = |y: usize| {
+        let at = (y + top as usize) * stride + left as usize;
+        &data[at..at + w]
     };
-    let target = rgb(sx as usize, sy as usize);
-    let same = |x: usize, y: usize| {
-        rgb(x, y)
-            .iter()
-            .zip(target)
-            .all(|(a, b)| a.abs_diff(b) <= TOLERANCE)
+    let target = row(sy as usize)[sx as usize];
+    let through = through
+        .filter(|_| target[..3] == [255; 3])
+        .map(|[r, g, b]| [r, g, b, 255]);
+    let close = |p: [u8; 4]| {
+        p == target
+            || Some(p) == through
+            || (p[0].abs_diff(target[0]) <= TOLERANCE
+                && p[1].abs_diff(target[1]) <= TOLERANCE
+                && p[2].abs_diff(target[2]) <= TOLERANCE)
     };
-    let mut inside = vec![false; w * h];
+    // Spans of each row that belong to the area, filled from the seed outwards.
+    let mut spans: Vec<Vec<(usize, usize)>> = vec![vec![]; h];
+    let mut done = vec![false; w * h];
     let mut todo = vec![(sx as usize, sy as usize)];
     while let Some((x, y)) = todo.pop() {
-        if inside[y * w + x] {
+        if done[y * w + x] {
             continue;
         }
-        let (mut a, mut b) = (x, x + 1);
-        while a > 0 && !inside[y * w + a - 1] && same(a - 1, y) {
-            a -= 1;
-        }
-        while b < w && !inside[y * w + b] && same(b, y) {
-            b += 1;
-        }
-        inside[y * w + a..y * w + b].fill(true);
+        let line = row(y);
+        let a = line[..x]
+            .iter()
+            .rposition(|&p| !close(p))
+            .map_or(0, |i| i + 1);
+        let b = line[x..]
+            .iter()
+            .position(|&p| !close(p))
+            .map_or(w, |i| x + i);
+        done[y * w + a..y * w + b].fill(true);
+        spans[y].push((a, b));
         for n in [y.wrapping_sub(1), y + 1] {
             if n >= h {
                 continue;
             }
             let mut open = false;
-            for i in a..b {
-                let free = !inside[n * w + i] && same(i, n);
+            for (i, (&p, &seen)) in row(n)[a..b]
+                .iter()
+                .zip(&done[n * w + a..n * w + b])
+                .enumerate()
+            {
+                let free = !seen && close(p);
                 if free && !open {
-                    todo.push((i, n));
+                    todo.push((a + i, n));
                 }
                 open = free;
             }
         }
     }
-    let grown = |x: usize, y: usize| {
-        inside[y * w + x]
-            || (x > 0 && inside[y * w + x - 1])
-            || (x + 1 < w && inside[y * w + x + 1])
-            || (y > 0 && inside[(y - 1) * w + x])
-            || (y + 1 < h && inside[(y + 1) * w + x])
-    };
+    // Growing by a pixel: every span one wider, joined with the spans above and below.
     let mut runs = vec![];
+    let mut near: Vec<(usize, usize)> = vec![];
     for y in 0..h {
-        let mut x = 0;
-        while x < w {
-            if !grown(x, y) {
-                x += 1;
-                continue;
+        near.clear();
+        near.extend(
+            spans[y]
+                .iter()
+                .map(|&(a, b)| (a.saturating_sub(1), (b + 1).min(w))),
+        );
+        if y > 0 {
+            near.extend_from_slice(&spans[y - 1]);
+        }
+        if y + 1 < h {
+            near.extend_from_slice(&spans[y + 1]);
+        }
+        near.sort_unstable();
+        let mut joined: Option<(usize, usize)> = None;
+        for &(a, b) in &near {
+            match &mut joined {
+                Some(run) if a <= run.1 => run.1 = run.1.max(b),
+                _ => {
+                    if let Some((a, b)) = joined.replace((a, b)) {
+                        runs.push([left + a as i32, top + y as i32, (b - a) as i32]);
+                    }
+                }
             }
-            let start = x;
-            while x < w && grown(x, y) {
-                x += 1;
-            }
-            runs.push([left + start as i32, top + y as i32, (x - start) as i32]);
+        }
+        if let Some((a, b)) = joined {
+            runs.push([left + a as i32, top + y as i32, (b - a) as i32]);
         }
     }
     runs
