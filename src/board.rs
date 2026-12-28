@@ -5,6 +5,7 @@ use std::{
     io::{Read, Write},
     path::Path,
     rc::Rc,
+    sync::atomic::{AtomicU32, Ordering},
 };
 use tiny_skia::Pixmap;
 
@@ -362,7 +363,10 @@ fn read_small(path: &Path, n: u64) -> Result<Vec<u8>> {
     Ok(data)
 }
 pub fn atomic(path: &Path, data: &[u8]) -> Result<()> {
-    let tmp = path.with_file_name(format!(".rdrawen-{}.tmp", std::process::id()));
+    // One name per write, so two saves in the same folder never meet.
+    static WRITES: AtomicU32 = AtomicU32::new(0);
+    let n = WRITES.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_file_name(format!(".rdrawen-{}-{n}.tmp", std::process::id()));
     let mut file = fs::OpenOptions::new()
         .create_new(true)
         .write(true)

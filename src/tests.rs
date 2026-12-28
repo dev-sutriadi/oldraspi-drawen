@@ -429,3 +429,21 @@ fn double_click_changes_a_swatch_and_keeps_it() -> Result<()> {
     fs::remove_dir_all(dir)?;
     Ok(())
 }
+#[test]
+fn saving_two_files_at_once() {
+    let dir = std::env::temp_dir().join(format!("rdrawen-atomic-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let writers: Vec<_> = ["a", "b"]
+        .map(|name| {
+            let path = dir.join(name);
+            std::thread::spawn(move || {
+                for _ in 0..100 {
+                    board::atomic(&path, b"papan").unwrap();
+                }
+            })
+        })
+        .into_iter()
+        .collect();
+    assert!(writers.into_iter().all(|t| t.join().is_ok()));
+    fs::remove_dir_all(dir).unwrap();
+}
