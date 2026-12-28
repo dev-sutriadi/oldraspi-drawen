@@ -54,6 +54,7 @@ Setiap sorotan bisa dipindahkan dengan V atau dihapus dengan E tanpa merusak isi
 | E atau klik kanan | Hapus satu objek utuh. |
 | B | Ember. Klik untuk mengisi area sewarna di bagian kanvas yang terlihat. |
 | C atau kotak warna di kiri bawah | Palet warna, dengan Warna lain untuk warna bebas. |
+| Klik ganda kotak warna | Ubah isi kotak di bilah bawah, untuk pena maupun stabilo. Pilihan disimpan di `~/.config/rdrawen/palet.json`. |
 | L, A, R, O | Garis, panah, kotak, elips. |
 | T | Klik posisi, ketik satu baris lalu Enter. Ukuran teks mengikuti pilihan ketebalan. |
 | H atau seret tombol tengah | Geser papan ke segala arah. |

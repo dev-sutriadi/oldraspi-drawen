@@ -74,6 +74,12 @@ pub struct App {
     /// The left button is down.
     held: bool,
     last_click: Option<(std::time::Instant, Pt)>,
+    /// The swatches of the pen and the marker; a double click changes one.
+    colors: [u32; 16],
+    marks: [u32; 5],
+    swatch_click: Option<(std::time::Instant, usize)>,
+    /// Where changed swatches are kept; none in tests and previews.
+    pub swatch_file: Option<PathBuf>,
     /// The board without the object being dragged, so a drag only draws that object.
     base: Option<Pixmap>,
     /// Screen area of the dragged object as last drawn.
@@ -109,6 +115,10 @@ impl App {
             then: None,
             held: false,
             last_click: None,
+            colors: COLORS,
+            marks: marker::COLORS,
+            swatch_click: None,
+            swatch_file: None,
             base: None,
             moving: None,
             status: false,
@@ -562,9 +572,9 @@ impl App {
         let (x, y, bw, bh) = area;
         let marker = self.tool == Tool::Marker;
         let (color, width, palette) = if marker {
-            (self.marker.color, self.marker.width, &marker::COLORS[..])
+            (self.marker.color, self.marker.width, &self.marks[..])
         } else {
-            (self.color, self.width, &COLORS[..])
+            (self.color, self.width, &self.colors[..])
         };
         let mut g = Draw {
             pix: &mut self.pix,
@@ -717,11 +727,11 @@ impl App {
                 self.tool = t;
                 self.selected = None
             }
-            Action::Color(i) if self.tool == Tool::Marker => self.marker.color = marker::COLORS[i],
+            Action::Color(i) if self.tool == Tool::Marker => self.marker.color = self.marks[i],
             Width(i) if self.tool == Tool::Marker => self.marker.width = i,
             Transparency(t) => self.marker.style.transparency = t,
             Nib(tip) => self.marker.style.tip = tip,
-            Action::Color(i) => self.color = COLORS[i],
+            Action::Color(i) => self.color = self.colors[i],
             Width(i) => self.width = i,
             Undo | Redo => {
                 if self.history.step(&mut self.board, a == Redo) {
@@ -851,6 +861,9 @@ impl App {
             for Control(r, a, _) in self.controls() {
                 if contains(r, p) {
                     self.action(a);
+                    if let Action::Color(i) = a {
+                        self.swatch_clicked(i);
+                    }
                     return;
                 }
             }
