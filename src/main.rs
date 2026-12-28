@@ -26,11 +26,13 @@ fn send(
     depth: u8,
     bpp: usize,
 ) -> Result<()> {
+    app.compose();
     if app.full {
         app.render()
     }
     let mut updates = vec![];
     updates.extend(app.damage.take());
+    updates.append(&mut app.strips);
     if app.status {
         updates.extend(app.render_status());
     }
@@ -171,7 +173,8 @@ fn desktop(mut app: App) -> Result<()> {
     let mut title = String::new();
     let mut shown = Instant::now() - FRAME;
     while !app.close {
-        let pending = app.full || app.status || app.damage.is_some();
+        let pending =
+            app.full || app.status || app.damage.is_some() || !app.strips.is_empty() || app.stale;
         // At most one screen update per frame; samples that arrive meanwhile are all kept.
         let wait = FRAME.saturating_sub(shown.elapsed());
         let mut queued = None;
