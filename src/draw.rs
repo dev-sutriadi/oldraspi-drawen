@@ -8,6 +8,7 @@ pub const NAVY: u32 = 0x15366a;
 pub const FACE: u32 = 0xd9d8d2;
 pub const INK: u32 = 0x14263c;
 pub const BLUE: u32 = 0x1456a0;
+pub const GRID: [u8; 3] = [188, 204, 219];
 pub fn fonts() -> Result<FontArc> {
     let bytes = [
         "/usr/share/fonts/ttf-dejavu/DejaVuSans.ttf",
@@ -243,7 +244,7 @@ impl Draw<'_> {
                 let mut x = v.origin[0].rem_euclid(step);
                 while x < self.pix.width() as f32 {
                     let idx = (y as usize * self.pix.width() as usize + x as usize) * 4;
-                    self.pix.data_mut()[idx..idx + 3].copy_from_slice(&[188, 204, 219]);
+                    self.pix.data_mut()[idx..idx + 3].copy_from_slice(&GRID);
                     x += step;
                 }
                 y += step;

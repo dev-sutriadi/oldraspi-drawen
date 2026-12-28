@@ -971,19 +971,29 @@ impl App {
         Ok(())
     }
     /// Bucket: fills the area of one colour around `p`, as far as the canvas shows it.
-    fn fill(&mut self, p: Pt) {
+    /// With `shown`, the window already holds the board and nothing is drawn twice.
+    fn fill(&mut self, p: Pt, shown: bool) {
+        if shown {
+            self.full = false;
+            self.status = true;
+        }
         let left = MAX_POINTS - self.board.used().0;
         let v = self.view();
-        let mut layer = self.pix.clone();
-        Draw {
-            pix: &mut layer,
-            font: &self.font,
-        }
-        .board(&self.board, &v, false, None);
-        let seed = (p[0] as i32, p[1] as i32);
+        let drawn = (!shown).then(|| {
+            let mut layer = self.pix.clone();
+            Draw {
+                pix: &mut layer,
+                font: &self.font,
+            }
+            .board(&self.board, &v, false, None);
+            layer
+        });
+        let layer = drawn.as_ref().unwrap_or(&self.pix);
         let (w, h) = self.size();
         let visible = (LEFT, TOP, w - LEFT, h - TOP - FOOT);
-        let runs = crate::fill::region(&layer, visible, seed);
+        let seed = (p[0] as i32, p[1] as i32);
+        let through = (shown && self.grid).then_some(GRID);
+        let runs = crate::fill::region(layer, visible, seed, through);
         let Some(x0) = runs.iter().map(|r| r[0]).min() else {
             return;
         };
@@ -994,10 +1004,13 @@ impl App {
         }
         let at = (seed.1 as u32 * layer.width() + seed.0 as u32) as usize * 4;
         let c = self.color;
-        if layer.data()[at..at + 3] == [(c >> 16) as u8, (c >> 8) as u8, c as u8] {
+        let clicked = &layer.data()[at..at + 3];
+        if clicked == [(c >> 16) as u8, (c >> 8) as u8, c as u8]
+            || self.board.objects.len() >= MAX_ITEMS
+        {
             return;
         }
-        self.append(Item {
+        let item = Item {
             at: v.world([x0 as f32, y0 as f32]),
             color: c,
             size: 1. / v.zoom,
@@ -1006,7 +1019,21 @@ impl App {
                     .map(|&[x, y, n]| [(x - x0) as u16, (y - y0) as u16, n as u16])
                     .collect(),
             ),
-        });
+        };
+        if shown {
+            // The new area lies on top of everything, so it is simply painted over the window.
+            let right = runs.iter().map(|r| r[0] + r[2]).max().unwrap_or(x0);
+            let bottom = runs.last().map_or(y0, |r| r[1]) + 1;
+            let bounds = (x0 - 1, y0 - 1, right - x0 + 2, bottom - y0 + 2);
+            self.on_canvas(bounds, |app| {
+                Draw {
+                    pix: &mut app.pix,
+                    font: &app.font,
+                }
+                .item(&v, &item)
+            });
+        }
+        self.append(item);
     }
     fn zoom(&mut self, pos: Pt, k: f32) {
         self.board.view.zoom_at(
@@ -1100,7 +1127,7 @@ impl App {
                 return;
             }
             Tool::Fill => {
-                self.fill(p);
+                self.fill(p, quick);
                 return;
             }
             Tool::Pen | Tool::Marker => {
