@@ -2,7 +2,26 @@
 
 Papan tulis vektor mandiri untuk Raspberry Pi 1 dan Zero ARMv6 dengan Ruztpi OS, Alpine armhf dan X11. Digunakan untuk sketsa, penjelasan di kelas, diagram dan catatan. Ruztpi Paint tetap tersedia terpisah untuk penyuntingan piksel.
 
-## Mencoba
+![Contoh papan Siklus Air yang dapat disunting](https://github.com/dev-sutriadi/oldraspi-drawen/releases/download/v0.1.0/siklus-air.png)
+
+## Pasang di Ruztpi OS
+
+Paket opsional untuk Alpine 3.25 armhf tersedia di [apkrepo](https://apkrepo.sutriadi.com/).
+
+```sh
+sudo apk update
+sudo apk add rdrawen
+rdrawen
+```
+
+Untuk menyunting contoh, buat salinan di folder pribadi. Berkas asli yang dipasang APK hanya dapat dibaca pengguna biasa.
+
+```sh
+cp -i /usr/share/rdrawen/siklus-air.rdrawen "$HOME/siklus-air.rdrawen"
+rdrawen "$HOME/siklus-air.rdrawen"
+```
+
+## Mencoba tanpa instalasi
 
 Unduh arsip dan SHA256SUMS dari [Releases](https://github.com/dev-sutriadi/oldraspi-drawen/releases). Dari terminal desktop, jalankan perintah berikut di folder unduhan.
 
