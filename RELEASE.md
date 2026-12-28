@@ -1,6 +1,6 @@
-## Ember lebih cepat
+## Ikon Drawen
 
-- Mengisi warna tidak lagi menggambar ulang seluruh papan sebelum dan sesudahnya, dan pencarian areanya lebih ringan.
+- Ikon baru untuk menu, judul jendela dan taskbar.
 
 ## Coba versi ARMv6
 
