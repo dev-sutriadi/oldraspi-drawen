@@ -120,3 +120,142 @@ fn display_colors() {
     assert_eq!(rgb565(&[0, 255, 0]), 0x07e0);
     assert_eq!(rgb565(&[0, 0, 255]), 31);
 }
+
+fn rgb(p: &Pixmap, x: usize, y: usize) -> [u8; 3] {
+    let i = (y * p.width() as usize + x) * 4;
+    p.data()[i..i + 3].try_into().unwrap()
+}
+#[test]
+fn marker_transparency_preserves_text_and_does_not_pool() {
+    let mut blue = vec![];
+    for t in marker::TRANSPARENCIES {
+        let mut pic = Pixmap::new(96, 60).unwrap();
+        pic.fill(tiny_skia::Color::WHITE);
+        let i = (30 * 96 + 35) * 4;
+        pic.data_mut()[i..i + 3].fill(0);
+        let mut mask = marker::Mask::new(
+            &pic,
+            marker::COLORS[0],
+            16.,
+            marker::Style {
+                transparency: t,
+                ..Default::default()
+            },
+        );
+        mask.segment(&mut pic, [10., 30.], [80., 30.], 1., 1.);
+        let first = rgb(&pic, 40, 30);
+        assert_eq!(
+            first[2],
+            ((255 * t as u32 + 22 * (100 - t as u32) + 50) / 100) as u8
+        );
+        blue.push(first[2]);
+        mask.segment(&mut pic, [80., 30.], [10., 30.], 1., 1.);
+        assert_eq!(first, rgb(&pic, 40, 30));
+        assert_eq!(rgb(&pic, 35, 30), [0; 3]);
+    }
+    assert!(blue[0] < blue[1] && blue[1] < blue[2]);
+}
+#[test]
+fn marker_caps_pressure_and_clipping() {
+    for tip in [marker::Tip::Round, marker::Tip::Flat] {
+        let mut pic = Pixmap::new(100, 64).unwrap();
+        pic.fill(tiny_skia::Color::WHITE);
+        let mut mask = marker::Mask::new(
+            &pic,
+            marker::COLORS[1],
+            20.,
+            marker::Style {
+                tip,
+                ..Default::default()
+            },
+        );
+        mask.segment(&mut pic, [20., 20.], [80., 20.], 1., 1.);
+        assert_eq!(rgb(&pic, 11, 11) == [255; 3], tip == marker::Tip::Round);
+        mask.segment(&mut pic, [10., 48.], [90., 48.], 0., 1.);
+        assert_eq!(rgb(&pic, 10, 55), [255; 3]);
+        assert_ne!(rgb(&pic, 90, 55), [255; 3]);
+        mask.segment(&mut pic, [-50., 20.], [200., 20.], 1., 1.);
+        assert_ne!(rgb(&pic, 99, 20), [255; 3]);
+    }
+}
+#[test]
+fn marker_fast_path_matches_full_render_and_keeps_pen_settings() {
+    for tip in [marker::Tip::Round, marker::Tip::Flat] {
+        let mut a = app();
+        a.action(Color(6));
+        a.action(Width(4));
+        a.key('m' as u32, false, false);
+        a.action(Nib(tip));
+        a.action(Color(3));
+        a.action(Width(2));
+        a.action(Transparency(75));
+        a.action(More);
+        a.render();
+        a.damage = None;
+        stroke(&mut a);
+        assert!(a.chrome && !a.full);
+        let (_, _, w, h) = a.damage.unwrap();
+        assert!(w < 150 && h < 100);
+        a.render_chrome();
+        let fast = a.pix.clone();
+        a.render();
+        assert!(fast.data() == a.pix.data());
+        assert_eq!(a.board.objects[0].color, marker::COLORS[3]);
+        a.action(Use(Tool::Pen));
+        stroke(&mut a);
+        assert_eq!(a.board.objects[1].color, board::COLORS[6]);
+        assert_eq!(a.board.objects[1].size, 15.);
+    }
+}
+#[test]
+fn marker_save_load_undo_and_erase() -> Result<()> {
+    let mut a = app();
+    a.key('m' as u32, false, false);
+    a.action(Nib(marker::Tip::Round));
+    a.action(Transparency(25));
+    stroke(&mut a);
+    let path = std::env::temp_dir().join(format!("highlight-{}.rdrawen", std::process::id()));
+    a.board.save(&path)?;
+    let b = Board::load(&path)?;
+    let Mark::Highlight { points, style } = &b.objects[0].mark else {
+        panic!()
+    };
+    assert_eq!(points.len(), 3);
+    assert_eq!(style.transparency, 25);
+    assert_eq!(style.tip, marker::Tip::Round);
+    assert_eq!(b.used().0, 3);
+    assert_eq!(b.hit([142., 101.]), Some(0));
+    a.action(Use(Tool::Erase));
+    a.press([190., 145.], 1, 1.);
+    assert!(a.board.objects.is_empty());
+    a.action(Undo);
+    assert_eq!(a.board.objects.len(), 1);
+    a.action(Redo);
+    assert!(a.board.objects.is_empty());
+    let invalid = fs::read_to_string(&path)?.replace("\"transparency\":25", "\"transparency\":110");
+    fs::write(&path, invalid)?;
+    assert!(Board::load(&path).is_err());
+    fs::remove_file(path)?;
+    Ok(())
+}
+#[test]
+fn marker_controls_fit_small_screens() {
+    let mut a = App::new(540, 336).unwrap();
+    a.key('m' as u32, false, false);
+    a.render();
+    for (i, x) in [63., 83., 103., 123., 143.].iter().enumerate() {
+        a.press([*x, 291.], 1, 1.);
+        a.key(('1' as u32) + i as u32, false, false);
+        stroke(&mut a);
+        assert_eq!(a.board.objects[i].color, marker::COLORS[i]);
+        assert_eq!(a.board.objects[i].size, marker::WIDTHS[i]);
+    }
+    a.press([250., 291.], 1, 1.);
+    a.press([331., 291.], 1, 1.);
+    stroke(&mut a);
+    let Mark::Highlight { style, .. } = a.board.objects.last().unwrap().mark else {
+        panic!()
+    };
+    assert_eq!(style.tip, marker::Tip::Round);
+    assert_eq!(style.transparency, 75);
+}

@@ -28,7 +28,8 @@ jobs:
           cargo test --locked
           sh scripts/package.sh
           qemu-arm -cpu arm1176 dist/rdrawen-armv6/rdrawen --preview examples/siklus-air.rdrawen dist/siklus-air.png
-          test -s dist/siklus-air.png
+          qemu-arm -cpu arm1176 dist/rdrawen-armv6/rdrawen --preview examples/stabilo.rdrawen dist/stabilo.png
+          test -s dist/siklus-air.png && test -s dist/stabilo.png
       - name: Publish new version
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
@@ -37,4 +38,4 @@ jobs:
           tag=v$(cargo metadata --format-version 1 --no-deps --locked | jq -r '.packages[0].version')
           if gh release view "$tag" >/dev/null 2>&1; then exit 0; fi
           gh release create "$tag" --target "$GITHUB_SHA" --title "Ruztpi Drawen $tag" \
-            --notes-file RELEASE.md dist/rdrawen-armv6.tar.gz dist/SHA256SUMS dist/siklus-air.png
+            --notes-file RELEASE.md dist/rdrawen-armv6.tar.gz dist/SHA256SUMS dist/siklus-air.png dist/stabilo.png

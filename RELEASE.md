@@ -1,12 +1,18 @@
-Papan tulis Rust untuk X11 dengan pena bertekanan, garis, panah, kotak, elips, teks, gambar PNG, serta urung dan ulang. Simpan papan sebagai .rdrawen atau ekspor tampilan ke PNG.
+## Stabilo untuk catatan dan gambar
 
-Unduh arsip dan SHA256SUMS di folder yang sama. Jalankan dari terminal desktop Ruztpi OS.
+Tekan **M** atau klik ikon stabilo di bawah pena. Pilih lima warna, transparansi 25%, 50% atau 75%, lebar 8–40 px dan ujung datar atau bulat. Tombol 1–5 mengatur lebar. Tekanan pena mengikuti sumbu XInput 2 jika tersedia.
+
+Sorotan tetap rata ketika garis menyilang dalam satu sapuan. Gunakan V untuk memindahkan atau E untuk menghapus satu sorotan. Versi 0.2.0 tetap membuka papan lama. Untuk membuka papan yang memuat sorotan, gunakan versi 0.2.0 atau lebih baru.
+
+## Coba versi ARMv6
+
+Unduh arsip dan SHA256SUMS di folder yang sama. Jalankan di terminal desktop dengan font-dejavu terpasang.
 
 ```sh
 sha256sum -c SHA256SUMS
 tar xzf rdrawen-armv6.tar.gz
 cd rdrawen-armv6
-./rdrawen siklus-air.rdrawen
+./rdrawen stabilo.rdrawen
 ```
 
-Perlu font-dejavu. Tombol F1 membuka bantuan. Untuk memeriksa tekanan, pilih pena dan ketebalan terbesar lalu variasikan tekanan saat menarik garis. Sensor perlu tersedia di XInput 2. Pengujian emulator ARM1176 belum mencakup tablet fisik atau Raspberry Pi fisik.
+Papan siklus-air.rdrawen tetap tersedia tanpa sorotan. Uji ARM1176 menggunakan QEMU dan X11 virtual. Tekanan diuji dengan data simulasi. Raspberry Pi dan XP-Pen fisik belum diuji.

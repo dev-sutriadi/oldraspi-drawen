@@ -32,6 +32,7 @@ fn dist(p: Pt, a: Pt, b: Pt) -> f32 {
 pub enum Tool {
     Pick,
     Pen,
+    Marker,
     Erase,
     Line,
     Arrow,
@@ -41,9 +42,10 @@ pub enum Tool {
     Pan,
 }
 use Tool::*;
-pub const TOOLS: [(Tool, &str, char); 9] = [
+pub const TOOLS: [(Tool, &str, char); 10] = [
     (Pick, "Pilih dan geser", 'v'),
     (Pen, "Pena", 'p'),
+    (Marker, "Stabilo", 'm'),
     (Erase, "Hapus objek", 'e'),
     (Line, "Garis", 'l'),
     (Arrow, "Panah", 'a'),
@@ -85,6 +87,10 @@ impl Photo {
 #[derive(Serialize, Deserialize, Clone)]
 pub enum Mark {
     Ink(Vec<[f32; 3]>),
+    Highlight {
+        points: Vec<[f32; 3]>,
+        style: crate::marker::Style,
+    },
     Segment(Pt),
     Pointer(Pt),
     Rectangle(Pt),
@@ -104,7 +110,7 @@ impl Item {
     pub fn bounds(&self) -> (Pt, Pt) {
         let (mut lo, mut hi) = ([0f32; 2], [0f32; 2]);
         match &self.mark {
-            Ink(ps) => {
+            Ink(ps) | Highlight { points: ps, .. } => {
                 for p in ps {
                     for i in 0..2 {
                         lo[i] = lo[i].min(p[i]);
@@ -139,6 +145,32 @@ impl Item {
         let d = sub(pt, self.at);
         let t = tol + self.size / 2.;
         match &self.mark {
+            Highlight { points, style } => {
+                let width = |p: f32| crate::draw::pressure(self.size, p) * 0.5;
+                let distance = |q: Pt| match style.tip {
+                    crate::marker::Tip::Round => len(q),
+                    crate::marker::Tip::Flat => q[0].abs().max(q[1].abs()),
+                };
+                points
+                    .iter()
+                    .any(|&[x, y, p]| distance(sub(d, [x, y])) <= tol + width(p))
+                    || points.windows(2).any(|pair| {
+                        let [x, y, p] = pair[0];
+                        let [u, v, q] = pair[1];
+                        let step = [u - x, v - y];
+                        let offset = sub(d, [x, y]);
+                        let axis = match style.tip {
+                            crate::marker::Tip::Round => step,
+                            crate::marker::Tip::Flat => {
+                                step.map(|t| if t == 0. { 0. } else { t.signum() })
+                            }
+                        };
+                        let t = ((offset[0] * axis[0] + offset[1] * axis[1])
+                            / (step[0] * axis[0] + step[1] * axis[1]).max(1e-8))
+                        .clamp(0., 1.);
+                        distance(sub(offset, scale(step, t))) <= tol + width(p + (q - p) * t)
+                    })
+            }
             Ink(ps) => {
                 ps.first().is_some_and(|p| len(sub(d, [p[0], p[1]])) <= t)
                     || ps
@@ -167,7 +199,7 @@ impl Item {
     }
     pub fn cost(&self) -> (usize, usize, usize) {
         match &self.mark {
-            Ink(p) => (p.len(), 0, 0),
+            Ink(p) | Highlight { points: p, .. } => (p.len(), 0, 0),
             Image(p) => (
                 0,
                 p.image.as_ref().map_or(0, |v| v.data().len() / 4),
@@ -267,7 +299,13 @@ impl Board {
                 return Err("Ukuran objek tidak valid".into());
             }
             match &mut it.mark {
-                Ink(ps)
+                Highlight { style, .. }
+                    if !crate::marker::TRANSPARENCIES.contains(&style.transparency)
+                        || !crate::marker::WIDTHS.contains(&it.size) =>
+                {
+                    return Err("Pengaturan stabilo tidak valid".into())
+                }
+                Ink(ps) | Highlight { points: ps, .. }
                     if ps.is_empty()
                         || ps
                             .iter()

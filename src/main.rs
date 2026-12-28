@@ -1,5 +1,6 @@
 mod board;
 mod draw;
+mod marker;
 mod pen;
 mod ui;
 use board::Result;
@@ -285,6 +286,15 @@ fn main() -> Result<()> {
                 return Err("Berkas keluaran sudah ada".into());
             }
             if arg == "--preview" {
+                // Show the marker controls for boards whose final object is a highlight.
+                if app
+                    .board
+                    .objects
+                    .last()
+                    .is_some_and(|obj| matches!(obj.mark, board::Mark::Highlight { .. }))
+                {
+                    app.action(Action::Use(board::Tool::Marker));
+                }
                 app.render();
                 return board::atomic(&dest, &app.pix.encode_png()?);
             }

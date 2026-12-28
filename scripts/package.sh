@@ -10,7 +10,7 @@ cp "target/$target/release/rdrawen" "$out/"
 readelf -A "$out/rdrawen" | grep -F 'Tag_CPU_arch: v6'
 readelf -A "$out/rdrawen" | grep -F 'Tag_ABI_VFP_args: VFP registers'
 readelf -h "$out/rdrawen" | grep -F ARM
-cp examples/siklus-air.rdrawen README.md packaging/rdrawen.desktop "$out/"
+cp examples/siklus-air.rdrawen examples/stabilo.rdrawen README.md packaging/rdrawen.desktop "$out/"
 rustc packaging/icon.rs -o dist/make-icon
 (cd "$out" && ../make-icon)
 (cd dist && tar czf rdrawen-armv6.tar.gz rdrawen-armv6 && sha256sum rdrawen-armv6.tar.gz > SHA256SUMS)

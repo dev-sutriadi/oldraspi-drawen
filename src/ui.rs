@@ -1,3 +1,4 @@
+use crate::marker::{self, Tip};
 use crate::{board::*, draw::*};
 use ab_glyph::FontArc;
 use std::{
@@ -27,6 +28,8 @@ pub enum Action {
     Write,
     Color(usize),
     Width(usize),
+    Transparency(u8),
+    Nib(Tip),
     Use(Tool),
     Accept,
     Cancel,
@@ -54,6 +57,8 @@ pub struct App {
     color: u32,
     width: usize,
     grid: bool,
+    marker: marker::Settings,
+    mask: Option<marker::Mask>,
     dirty: bool,
     pub file: Option<PathBuf>,
     pub pix: Pixmap,
@@ -78,6 +83,8 @@ impl App {
             color: COLORS[0],
             width: 1,
             grid: true,
+            marker: Default::default(),
+            mask: None,
             dirty: false,
             file: None,
             pix: Pixmap::new(w, h).ok_or("Ukuran layar")?,
@@ -147,7 +154,7 @@ impl App {
         ] {
             out.push(Control((x, 6, bw, 32), a, ""))
         }
-        let dy = ((h - TOP - FOOT - 6) / 9).clamp(22, 42);
+        let dy = ((h - TOP - FOOT - 6) / TOOLS.len() as i32).clamp(22, 42);
         for (i, (tool, _, _)) in TOOLS.iter().enumerate() {
             out.push(Control(
                 (5, TOP + 4 + i as i32 * dy, 37, dy - 3),
@@ -155,13 +162,36 @@ impl App {
                 "",
             ))
         }
-        let step = ((w - 244) / 16).clamp(14, 31);
-        for i in 0..16 {
+        let marker = self.tool == Tool::Marker;
+        let step = if marker {
+            if w < 640 {
+                20
+            } else {
+                31
+            }
+        } else {
+            ((w - 244) / 16).clamp(14, 31)
+        };
+        for i in 0..if marker { 5 } else { 16 } {
             out.push(Control(
                 (53 + i * step, h - 56, step - 3, 25),
                 Action::Color(i as usize),
                 "",
             ))
+        }
+        if marker {
+            let mut x = if w >= 790 { 315 } else { 62 + 5 * step };
+            let gap = if w < 640 { 39 } else { 46 };
+            for t in marker::TRANSPARENCIES {
+                out.push(Control((x, h - 58, gap - 3, 29), Transparency(t), ""));
+                x += gap;
+            }
+            x += if w < 640 { 4 } else { 12 };
+            let gap = if w >= 790 { 65 } else { 33 };
+            for tip in [Tip::Flat, Tip::Round] {
+                out.push(Control((x, h - 58, gap - 3, 29), Nib(tip), ""));
+                x += gap;
+            }
         }
         for i in 0..5 {
             out.push(Control(
@@ -175,7 +205,7 @@ impl App {
     fn popup(&self) -> Area {
         let (w, h) = self.size();
         let height = if self.dialog.as_ref().is_some_and(|d| d.action == Help) {
-            270
+            294
         } else {
             144
         };
@@ -203,14 +233,34 @@ impl App {
             None
         };
         g.board(&self.board, &v, self.grid, skip);
-        if let Some(Drag::Sketch(it) | Drag::Move(_, _, it)) = &self.drag {
+        if let Some(Drag::Sketch(Item {
+            mark: Mark::Highlight { points, style },
+            at,
+            color,
+            size,
+        })) = &self.drag
+        {
+            let mut mask = marker::Mask::new(g.pix, *color, *size * v.zoom, *style);
+            mask.stroke(g.pix, v.screen(*at), v.zoom, points);
+            self.mask = Some(mask)
+        } else if let Some(Drag::Sketch(it) | Drag::Move(_, _, it)) = &self.drag {
             g.item(&v, it)
         }
         if let Some(i) = self.selected.filter(|_| skip.is_none()) {
             let (a, b) = self.board.objects[i].bounds();
             let [x, y] = v.screen(a);
             let [r, b] = v.screen(b);
-            let (x, y, r, b) = (x as i32 - 5, y as i32 - 5, r as i32 + 5, b as i32 + 5);
+            let pad = 5 + if matches!(self.board.objects[i].mark, Mark::Highlight { .. }) {
+                (self.board.objects[i].size * v.zoom * 0.5).ceil() as i32
+            } else {
+                0
+            };
+            let (x, y, r, b) = (
+                x as i32 - pad,
+                y as i32 - pad,
+                r as i32 + pad,
+                b as i32 + pad,
+            );
             g.frame((x, y, r - x, b - y), BLUE);
             for (x, y) in [(x, y), (r, y), (x, b), (r, b)] {
                 g.rect((x - 2, y - 2, 5, 5), BLUE)
@@ -241,21 +291,67 @@ impl App {
             g.line([22., 28.], [31., 18.], 2., WHITE);
             g.text(35, 14, "Ruztpi Drawen", 15., WHITE);
         }
-        g.rect((8, h - 59, 35, 31), self.color);
+        let marker = self.tool == Tool::Marker;
+        let (color, width, palette) = if marker {
+            (self.marker.color, self.marker.width, &marker::COLORS[..])
+        } else {
+            (self.color, self.width, &COLORS[..])
+        };
+        if marker && w >= 790 {
+            g.text(219, h - 51, "Transparansi", 15., INK);
+        }
+        if marker && w >= 890 {
+            g.text(w - 264, h - 51, "Tebal (px)", 15., INK);
+        }
+        g.rect((8, h - 59, 35, 31), color);
         g.bevel((8, h - 59, 35, 31), true);
         for Control(area @ (x, y, bw, bh), a, t) in controls {
             let cx = x + bw / 2;
             let cy = y + bh / 2;
-            let on = a == Use(self.tool) || a == Grid && self.grid || a == Width(self.width);
+            let on = a == Use(self.tool)
+                || a == Grid && self.grid
+                || a == Width(width)
+                || a == Transparency(self.marker.style.transparency)
+                || a == Nib(self.marker.style.tip);
             g.button(area, on);
             match a {
                 Action::Color(i) => {
-                    g.rect(area, COLORS[i]);
+                    g.rect(area, palette[i]);
                     g.bevel(area, true);
-                    if COLORS[i] == self.color {
+                    if palette[i] == color {
                         g.frame((x - 2, y - 2, bw + 4, bh + 4), INK);
                         g.frame((x + 1, y + 1, bw - 2, bh - 2), WHITE)
                     }
+                }
+                Transparency(t) => {
+                    g.text(cx - 13, cy - 7, &format!("{t}%"), 14., INK);
+                }
+                Nib(tip) => {
+                    let nx = if bw > 40 { x + 12 } else { cx };
+                    if tip == Tip::Flat {
+                        g.rect((nx - 5, cy - 5, 10, 10), INK)
+                    } else {
+                        g.dot([nx as f32, cy as f32], 5., INK)
+                    }
+                    if bw > 40 {
+                        g.text(
+                            x + 22,
+                            cy - 7,
+                            if tip == Tip::Flat { "Datar" } else { "Bulat" },
+                            14.,
+                            INK,
+                        );
+                    }
+                }
+                Width(i) if marker => {
+                    let n = marker::WIDTHS[i] as u8;
+                    g.text(
+                        cx - if i == 0 { 4 } else { 8 },
+                        cy - 8,
+                        &n.to_string(),
+                        15.,
+                        INK,
+                    );
                 }
                 Width(i) => g.dot([cx as f32, cy as f32], (WIDTHS[i] / 2.).max(1.), INK),
                 Reset => {
@@ -284,7 +380,22 @@ impl App {
             }
         }
         let (_, tool, key) = TOOLS.iter().find(|it| it.0 == self.tool).unwrap();
-        let detail = if self.message.is_empty() {
+        let detail = if self.message.is_empty() && marker {
+            if w < 640 {
+                format!(
+                    "Stabilo (M)  {} px  ·  {}%",
+                    marker::WIDTHS[width],
+                    self.marker.style.transparency
+                )
+            } else {
+                format!(
+                    "Stabilo (M)   {} px   ·   Transparansi {}%   ·   {} objek",
+                    marker::WIDTHS[width],
+                    self.marker.style.transparency,
+                    self.board.objects.len()
+                )
+            }
+        } else if self.message.is_empty() {
             format!(
                 "{} ({})    ·    {} objek",
                 tool,
@@ -346,6 +457,7 @@ impl App {
             if d.action == Help {
                 for (i, s) in [
                     "V   Pilih dan pindahkan       P   Pena       E   Hapus objek",
+                    "M   Stabilo      1–5   Ketebalan      Pilih ujung di bawah",
                     "L   Garis      A   Panah      R   Kotak      O   Elips      T   Teks",
                     "H / tombol tengah   Geser papan     Roda   Perbesar",
                     "Delete   Hapus pilihan      Esc   Batal      G   Kisi titik",
@@ -443,6 +555,7 @@ impl App {
     pub fn action(&mut self, a: Action) {
         self.full = true;
         self.message.clear();
+        self.mask = None;
         if a == Cancel {
             self.dialog = None;
             self.drag = None;
@@ -477,6 +590,10 @@ impl App {
                 self.tool = t;
                 self.selected = None
             }
+            Action::Color(i) if self.tool == Tool::Marker => self.marker.color = marker::COLORS[i],
+            Width(i) if self.tool == Tool::Marker => self.marker.width = i,
+            Transparency(t) => self.marker.style.transparency = t,
+            Nib(tip) => self.marker.style.tip = tip,
             Action::Color(i) => self.color = COLORS[i],
             Width(i) => self.width = i,
             Undo | Redo => {
@@ -661,13 +778,21 @@ impl App {
                 });
                 return;
             }
-            Tool::Pen => {
+            Tool::Pen | Tool::Marker => {
                 self.remaining = MAX_POINTS - self.board.used().0;
                 if self.remaining == 0 {
                     self.message = "Batas titik tercapai".into();
                     return;
                 }
-                Mark::Ink(vec![[0., 0., pressure]])
+                let points = vec![[0., 0., pressure]];
+                if self.tool == Tool::Marker {
+                    Mark::Highlight {
+                        points,
+                        style: self.marker.style,
+                    }
+                } else {
+                    Mark::Ink(points)
+                }
             }
             Tool::Line => Mark::Segment([0.; 2]),
             Tool::Arrow => Mark::Pointer([0.; 2]),
@@ -692,10 +817,31 @@ impl App {
                 self.full = false;
             }
         }
+        let (color, size) = if self.tool == Tool::Marker {
+            let size = marker::WIDTHS[self.marker.width];
+            if quick {
+                let mut mask = marker::Mask::new(
+                    &self.pix,
+                    self.marker.color,
+                    size * self.board.view.zoom,
+                    self.marker.style,
+                );
+                let pos = self.view().screen(at);
+                let (x, y, r, b) = mask.segment(&mut self.pix, pos, pos, pressure, pressure);
+                if x >= LEFT && y >= TOP && x + r <= w && y + b <= h - FOOT {
+                    self.damage = Some((x, y, r, b));
+                    self.full = false;
+                    self.mask = Some(mask);
+                }
+            }
+            (self.marker.color, size)
+        } else {
+            (self.color, WIDTHS[self.width])
+        };
         self.drag = Some(Drag::Sketch(Item {
             at,
-            color: self.color,
-            size: WIDTHS[self.width],
+            color,
+            size,
             mark,
         }));
     }
@@ -710,9 +856,9 @@ impl App {
             Some(Drag::Sketch(it)) => {
                 let d = sub(q, it.at);
                 match &mut it.mark {
-                    Mark::Ink(points) => {
+                    Mark::Ink(points) | Mark::Highlight { points, .. } => {
                         let [x, y, prev] = *points.last().unwrap();
-                        let a = v.screen(add(it.at, [x, y]));
+                        let a = add(v.screen(it.at), scale([x, y], v.zoom));
                         if (a[0] - p[0]).abs() + (a[1] - p[1]).abs() < 0.65
                             || points.len() >= self.remaining
                         {
@@ -721,13 +867,28 @@ impl App {
                         points.push([d[0], d[1], level]);
                         // Between pen samples only transmit the dirty strip; keep all samples.
                         if !self.full {
-                            let width = pressure(it.size * v.zoom, (prev + level) * 0.5);
-                            let r = Draw {
-                                pix: &mut self.pix,
-                                font: &self.font,
-                            }
-                            .segment(a, p, width, it.color);
-                            if r.0 >= LEFT && r.1 >= TOP && r.0 + r.2 <= w && r.1 + r.3 <= h - FOOT
+                            let r = if let Some(mask) = &mut self.mask {
+                                mask.segment(
+                                    &mut self.pix,
+                                    a,
+                                    add(v.screen(it.at), scale(d, v.zoom)),
+                                    prev,
+                                    level,
+                                )
+                            } else {
+                                let width = pressure(it.size * v.zoom, (prev + level) * 0.5);
+                                Draw {
+                                    pix: &mut self.pix,
+                                    font: &self.font,
+                                }
+                                .segment(a, p, width, it.color)
+                            };
+                            if r.2 > 0
+                                && r.3 > 0
+                                && r.0 >= LEFT
+                                && r.1 >= TOP
+                                && r.0 + r.2 <= w
+                                && r.1 + r.3 <= h - FOOT
                             {
                                 self.damage = Some(match self.damage {
                                     None => r,
@@ -762,15 +923,16 @@ impl App {
         if !matches!(
             self.drag,
             Some(Drag::Sketch(Item {
-                mark: Mark::Ink(_),
+                mark: Mark::Ink(_) | Mark::Highlight { .. },
                 ..
             }))
         ) {
             self.motion(p, 1.)
         }
+        self.mask = None;
         match self.drag.take() {
             Some(Drag::Sketch(it)) => {
-                if matches!(it.mark, Mark::Ink(_))
+                if matches!(it.mark, Mark::Ink(_) | Mark::Highlight { .. })
                     && !self.full
                     && self.board.objects.len() < MAX_ITEMS
                 {
@@ -969,6 +1131,13 @@ fn icon(g: &mut Draw, a: Action, x: i32, y: i32, disabled: bool) {
                 g.line(p(-5, 5), p(6, -6), 4., 0xf7ba35);
                 g.line(p(5, -5), p(7, -7), 4., 0xe45f4d);
                 g.line(p(-8, 8), p(-10, 10), 1.5, c)
+            }
+            Tool::Marker => {
+                g.rect(r(-11, 7, 21, 4), 0xffde23);
+                g.line(p(-4, 4), p(6, -6), 10., c);
+                g.line(p(-4, 4), p(6, -6), 7., 0xffef33);
+                g.line(p(-1, 0), p(2, 3), 2., c);
+                g.rect(r(-9, 4, 6, 4), c);
             }
             Tool::Erase => {
                 g.line(p(-5, 4), p(5, -5), 11., c);

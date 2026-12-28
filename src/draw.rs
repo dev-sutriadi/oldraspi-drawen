@@ -158,6 +158,10 @@ impl Draw<'_> {
             return;
         }
         match &it.mark {
+            Mark::Highlight { points, style } => {
+                let mut mask = crate::marker::Mask::new(self.pix, c, w, *style);
+                mask.stroke(self.pix, a, v.zoom, points)
+            }
             Mark::Ink(pts) => {
                 if let Some(p) = pts.first() {
                     self.dot(a, pressure(w, p[2]) * 0.5, c)

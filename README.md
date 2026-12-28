@@ -2,7 +2,7 @@
 
 Papan tulis vektor mandiri untuk Raspberry Pi 1 dan Zero ARMv6 dengan Ruztpi OS, Alpine armhf dan X11. Digunakan untuk sketsa, penjelasan di kelas, diagram dan catatan. Ruztpi Paint tetap tersedia terpisah untuk penyuntingan piksel.
 
-![Contoh papan Siklus Air yang dapat disunting](https://github.com/dev-sutriadi/oldraspi-drawen/releases/download/v0.1.0/siklus-air.png)
+![Stabilo pada papan Siklus Air](https://github.com/dev-sutriadi/oldraspi-drawen/releases/download/v0.2.0/stabilo.png)
 
 ## Pasang di Ruztpi OS
 
@@ -14,11 +14,13 @@ sudo apk add rdrawen
 rdrawen
 ```
 
+Untuk memperbarui versi lama, jalankan `sudo apk update && sudo apk upgrade rdrawen`.
+
 Untuk menyunting contoh, buat salinan di folder pribadi. Berkas asli yang dipasang APK hanya dapat dibaca pengguna biasa.
 
 ```sh
-cp -i /usr/share/rdrawen/siklus-air.rdrawen "$HOME/siklus-air.rdrawen"
-rdrawen "$HOME/siklus-air.rdrawen"
+cp -i /usr/share/rdrawen/stabilo.rdrawen "$HOME/stabilo.rdrawen"
+rdrawen "$HOME/stabilo.rdrawen"
 ```
 
 ## Mencoba tanpa instalasi
@@ -32,12 +34,21 @@ cd rdrawen-armv6
 ./rdrawen
 ```
 
-Jalankan `./rdrawen siklus-air.rdrawen` untuk membuka papan contoh yang dapat disunting. Gunakan Ctrl+Shift+S untuk membuat salinan. Font DejaVu Sans harus terpasang (`sudo apk add font-dejavu`). Perintah `rdrawen` berlaku setelah program dipasang ke PATH.
+Jalankan `./rdrawen stabilo.rdrawen` untuk membuka papan contoh yang dapat disunting. Gunakan Ctrl+Shift+S untuk membuat salinan. Font DejaVu Sans harus terpasang (`sudo apk add font-dejavu`). Perintah `rdrawen` berlaku setelah program dipasang ke PATH.
+
+## Stabilo
+
+Tekan **M** atau klik ikon stabilo di bawah pena. Pilihan awal adalah kuning, lebar 24 px, transparansi 50% dan ujung datar. Pada bilah bawah, pilih kuning, hijau, merah muda, biru atau oranye. Angka 1–5 memilih lebar 8, 16, 24, 32 atau 40 px pada zoom 100%. Ujung datar cocok untuk baris teks. Ujung bulat cocok untuk sorotan bebas. Di jendela sempit, kedua pilihan ditandai persegi dan lingkaran.
+
+Transparansi 25% memberi warna paling kuat, 50% sedang dan 75% paling ringan. Sapuan yang berbalik arah tetap merata hingga pena diangkat. Untuk mempertegas warna, buat sapuan baru. Pengaturan warna dan ukuran pena tetap tersimpan saat berpindah alat.
+
+Setiap sorotan bisa dipindahkan dengan V atau dihapus dengan E tanpa merusak isi di bawahnya. Papan versi 0.1.0 tetap bisa dibuka. Simpan salinan jika masih memakai versi lama karena berkas yang berisi sorotan memerlukan Drawen 0.2.0 atau lebih baru. Gunakan Ctrl+E untuk berbagi tampilan PNG.
 
 ## Menggambar
 
 | Tombol | Fungsi |
 |---|---|
+| M, 1 sampai 5 | Stabilo dan ketebalan. Pilih transparansi serta bentuk ujung di bilah bawah. |
 | P, 1 sampai 5 | Pena dan ketebalan. Klik palet untuk memilih warna. |
 | V, Delete | Pilih objek, seret untuk memindahkan, hapus dengan Delete. Klik garis tepi untuk memilih bentuk. |
 | E atau klik kanan | Hapus satu objek utuh. |
@@ -54,7 +65,7 @@ Dialog menerima nama atau jalur. Tab melengkapi kecocokan pertama, Ctrl+U mengos
 
 ## Drawing pad
 
-Hubungkan tablet ke desktop X11. Program mencari sumbu **Abs Pressure** pada perangkat XInput 2 saat dibuka dan saat daftar perangkat berubah. Indikator sensor berarti sumbu tersebut terdeteksi. Untuk menguji, pilih P lalu 5 dan buat garis dengan tekanan perlahan meningkat. Gunakan V untuk menggeser goresan sebagai satu objek. Bila hanya posisi dan klik yang tersedia, pena bekerja dengan ketebalan tetap. Program tidak memasang driver. Dukungan XP-Pen bergantung pada model, kernel dan driver X11.
+Hubungkan tablet ke desktop X11. Program mencari sumbu **Abs Pressure** pada perangkat XInput 2 saat dibuka dan saat daftar perangkat berubah. Indikator sensor berarti sumbu tersebut terdeteksi. Untuk menguji, pilih P atau M lalu 5 dan buat garis dengan tekanan perlahan meningkat. Gunakan V untuk menggeser goresan sebagai satu objek. Bila hanya posisi dan klik yang tersedia, pena bekerja dengan ketebalan tetap. Program tidak memasang driver. Dukungan XP-Pen bergantung pada model, kernel dan driver X11.
 
 Untuk diagnosis gunakan `xinput list` lalu `xinput list --long ID` jika alat xinput tersedia. Bandingkan dengan mode mouse `RDRAWEN_CORE=1 ./rdrawen`. Jangan menjalankan aplikasi sebagai root.
 
@@ -66,10 +77,12 @@ Rust 1.88, x11rb, tiny-skia dan ab_glyph. Ikon alat digambar langsung. Buffer RG
 rustup target add arm-unknown-linux-musleabihf
 cargo test --locked
 sh scripts/package.sh
-qemu-arm -cpu arm1176 dist/rdrawen-armv6/rdrawen --preview examples/siklus-air.rdrawen contoh.png
+qemu-arm -cpu arm1176 dist/rdrawen-armv6/rdrawen --preview examples/stabilo.rdrawen contoh.png
 ```
 
-Sembilan tes mencakup data tekanan sintetis, pembaruan parsial, zoom, bentuk, riwayat, pembatalan, konversi warna, dokumen rusak dan PNG. Uji lokal ARM1176 QEMU dengan X11 virtual 16 dan 24 bit mencakup input mouse, teks, kotak, simpan dan ekspor. Raspberry Pi fisik serta XP-Pen fisik belum diuji.
+Stabilo menggunakan satu bit per piksel untuk menandai area yang sudah diwarnai dalam satu sapuan, sekitar 77,5 KiB pada 1004 × 632. Tidak ada dependensi tambahan.
+
+Empat belas tes mencakup ujung stabilo, transparansi, tampilan kecil, data tekanan sintetis, pembaruan parsial, zoom, bentuk, riwayat, pembatalan, konversi warna, dokumen rusak dan PNG. Uji lokal ARM1176 QEMU dengan X11 virtual 16 dan 24 bit mencakup input mouse, teks, kotak, stabilo, simpan dan ekspor. Raspberry Pi fisik serta XP-Pen fisik belum diuji.
 
 ## Rilis
 
