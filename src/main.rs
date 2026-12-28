@@ -141,6 +141,13 @@ fn desktop(mut app: App) -> Result<()> {
         atoms.WM_SIZE_HINTS,
         &hints,
     )?;
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
+    if let Some(dir) = config {
+        app.use_swatches(dir.join("rdrawen/palet.json"));
+    }
     let mut pen = pen::Pen::default();
     let xi = std::env::var_os("RDRAWEN_CORE").is_none() && pen.enable(&c, win).is_ok();
     if !xi {

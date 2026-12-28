@@ -398,3 +398,34 @@ fn dragging_redraws_only_the_object() {
         a.release([230., 200.], 1);
     }
 }
+#[test]
+fn double_click_changes_a_swatch_and_keeps_it() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!("rdrawen-swatch-{}", std::process::id()));
+    let file = dir.join("palet.json");
+    let mut a = app();
+    a.use_swatches(file.clone());
+    a.render();
+    // The second swatch of the pen, clicked once only selects it.
+    click(&mut a, [95., 456.]);
+    stroke(&mut a);
+    assert_eq!(a.board.objects[0].color, board::COLORS[1]);
+    click(&mut a, [95., 456.]);
+    click(&mut a, [95., 456.]);
+    for c in "12ab34".chars() {
+        a.key(c as u32, false, false);
+    }
+    a.key(0xff0d, false, false);
+    stroke(&mut a);
+    assert_eq!(a.board.objects[1].color, 0x12ab34);
+    let mut b = app();
+    b.use_swatches(file);
+    b.action(Color(1));
+    stroke(&mut b);
+    assert_eq!(b.board.objects[0].color, 0x12ab34);
+    b.action(Use(Tool::Marker));
+    b.action(Color(1));
+    stroke(&mut b);
+    assert_eq!(b.board.objects[1].color, marker::COLORS[1]);
+    fs::remove_dir_all(dir)?;
+    Ok(())
+}

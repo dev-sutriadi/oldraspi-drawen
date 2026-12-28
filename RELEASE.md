@@ -1,11 +1,6 @@
-## Ember, palet warna dan CPU lebih ringan
+## Kotak warna bisa diubah
 
-- Alat **Ember** (B) mengisi area sewarna di bagian kanvas yang terlihat.
-- **Palet warna** (C atau kotak warna di kiri bawah), termasuk Warna lain untuk warna bebas.
-- Dialog Buka, Simpan dan Simpan perubahan kini sama dengan aplikasi Ruztpi lain.
-- CPU jauh lebih ringan saat mencoret dekat tepi kanvas, menarik bentuk dan memindahkan objek. Menggeser papan belum berubah.
-
-Berkas yang berisi isian ember hanya bisa dibuka dengan 0.3.0 atau lebih baru.
+Klik ganda kotak warna di bilah bawah untuk mengganti warnanya, baik kotak pena maupun stabilo. Perubahan tetap ada setelah aplikasi dibuka lagi.
 
 ## Coba versi ARMv6
 

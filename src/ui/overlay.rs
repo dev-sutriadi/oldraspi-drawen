@@ -15,7 +15,8 @@ pub(super) enum Overlay {
     /// "Save changes?" before the action.
     Ask(Box<MessageBox>, Action),
     Palette(Box<ColorPalette>),
-    Color(Box<ColorDialog>),
+    /// The colour of the tool, or of the swatch with this number.
+    Color(Box<ColorDialog>, Option<usize>),
 }
 
 /// What an event told the dialog.
@@ -110,6 +111,65 @@ impl App {
         self.overlay = Some(Overlay::Palette(Box::new(palette.with_more())));
     }
 
+    /// The second click on a swatch opens the colour dialog to change it.
+    pub(super) fn swatch_clicked(&mut self, i: usize) {
+        let now = Instant::now();
+        // The marker has its own swatches, numbered after the pen's.
+        let slot = if self.tool == Tool::Marker {
+            self.colors.len() + i
+        } else {
+            i
+        };
+        let double = self
+            .swatch_click
+            .is_some_and(|(t, s)| s == slot && now - t < DOUBLE_CLICK);
+        self.swatch_click = (!double).then_some((now, slot));
+        if double {
+            let color = if self.tool == Tool::Marker {
+                self.marks[i]
+            } else {
+                self.colors[i]
+            };
+            self.overlay = Some(Overlay::Color(Box::new(ColorDialog::new(color)), Some(i)));
+        }
+    }
+
+    fn set_swatch(&mut self, i: usize, color: u32) {
+        if self.tool == Tool::Marker {
+            self.marks[i] = color
+        } else {
+            self.colors[i] = color
+        }
+        if let Err(e) = self.save_swatches() {
+            self.message = format!("Palet tidak tersimpan: {e}")
+        }
+    }
+
+    fn save_swatches(&self) -> Result<()> {
+        let Some(path) = &self.swatch_file else {
+            return Ok(());
+        };
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let data = serde_json::to_vec(&(&self.colors, &self.marks))?;
+        crate::board::atomic(path, &data)
+    }
+
+    /// Keeps changed swatches in `path` and takes over what an earlier run left there.
+    pub fn use_swatches(&mut self, path: PathBuf) {
+        let saved = std::fs::read(&path)
+            .ok()
+            .and_then(|d| serde_json::from_slice::<([u32; 16], [u32; 5])>(&d).ok());
+        if let Some((colors, marks)) = saved {
+            self.colors = colors.map(|c| c & 0xffffff);
+            self.marks = marks.map(|c| c & 0xffffff);
+            self.color = self.colors[0];
+            self.marker.color = self.marks[0];
+        }
+        self.swatch_file = Some(path);
+    }
+
     /// Where the dialog's own pixels go, and its title if it has a title bar.
     pub(super) fn overlay_area(&self) -> Option<(Area, Option<&str>)> {
         let (w, h) = self.size();
@@ -120,7 +180,7 @@ impl App {
             }
             Overlay::File(d, _) => ((WIDTH, HEIGHT), d.title()),
             Overlay::Ask(m, _) => (m.size(), m.title()),
-            Overlay::Color(d) => ((COLOR_WIDTH, COLOR_HEIGHT), d.title()),
+            Overlay::Color(d, _) => ((COLOR_WIDTH, COLOR_HEIGHT), d.title()),
         };
         Some((
             ((w - cw) / 2, (h - ch - TITLE) / 2 + TITLE, cw, ch),
@@ -150,7 +210,7 @@ impl App {
             Overlay::File(d, _) => d.render(),
             Overlay::Ask(m, _) => m.render(),
             Overlay::Palette(p) => p.render(),
-            Overlay::Color(d) => d.render(),
+            Overlay::Color(d, _) => d.render(),
         };
         let (pw, ph) = (self.pix.width() as i32, self.pix.height() as i32);
         let data = self.pix.data_mut();
@@ -186,7 +246,7 @@ impl App {
             Some(Overlay::File(d, a)) => filed(d.key_with(sym, ctrl, shift), *a),
             Some(Overlay::Ask(m, a)) => m.key(sym).map_or(Told::Stay, |n| Told::Answer(n, *a)),
             Some(Overlay::Palette(p)) => picked(p.key(sym)),
-            Some(Overlay::Color(d)) => mixed(d.key(sym)),
+            Some(Overlay::Color(d, _)) => mixed(d.key(sym)),
             None => return,
         };
         self.told(told);
@@ -221,7 +281,7 @@ impl App {
             }
             // A click beside the palette puts it away.
             Some(Overlay::Palette(_)) if outside => Told::Close,
-            Some(Overlay::Color(d)) => {
+            Some(Overlay::Color(d, _)) => {
                 d.press(at.0, at.1);
                 Told::Stay
             }
@@ -242,7 +302,7 @@ impl App {
                 d.motion(at.0, at.1);
                 true
             }
-            Some(Overlay::Color(d)) if self.held => {
+            Some(Overlay::Color(d, _)) if self.held => {
                 d.motion(at.0, at.1);
                 true
             }
@@ -264,7 +324,7 @@ impl App {
                 .release(at.0, at.1)
                 .map_or(Told::Stay, |n| Told::Answer(n, *a)),
             Some(Overlay::Palette(c)) => picked(c.release(at.0, at.1)),
-            Some(Overlay::Color(d)) => mixed(d.release(at.0, at.1)),
+            Some(Overlay::Color(d, _)) => mixed(d.release(at.0, at.1)),
             None => return,
         };
         self.told(told);
@@ -281,6 +341,9 @@ impl App {
             Told::Stay => self.refresh_overlay(),
             Told::Close => self.close_overlay(),
             Told::Color(c) => {
+                if let Some(Overlay::Color(_, Some(i))) = self.overlay {
+                    self.set_swatch(i, c);
+                }
                 if self.tool == Tool::Marker {
                     self.marker.color = c
                 } else {
@@ -294,7 +357,7 @@ impl App {
                 } else {
                     self.color
                 };
-                self.overlay = Some(Overlay::Color(Box::new(ColorDialog::new(current))));
+                self.overlay = Some(Overlay::Color(Box::new(ColorDialog::new(current)), None));
                 self.full = true
             }
             Told::Answer(answer, action) => {
