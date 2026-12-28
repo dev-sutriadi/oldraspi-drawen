@@ -378,24 +378,95 @@ fn stroke_along_the_edge_stays_partial() {
         matches_full_render(&mut a);
     }
 }
+/// Copies what would be sent to the X server onto `screen`.
+fn send_to(screen: &mut Pixmap, a: &mut App) {
+    a.compose();
+    let mut areas: Vec<_> = a.damage.take().into_iter().collect();
+    areas.append(&mut a.strips);
+    if a.status {
+        areas.extend(a.render_status());
+    }
+    let stride = screen.width() as usize * 4;
+    for (x, y, w, h) in areas {
+        for row in y..y + h {
+            let at = row as usize * stride + x as usize * 4;
+            screen.data_mut()[at..at + w as usize * 4]
+                .copy_from_slice(&a.pix.data()[at..at + w as usize * 4]);
+        }
+    }
+}
 #[test]
-fn dragging_redraws_only_the_object() {
+fn dragging_sends_only_the_outline() {
     let mut a = app();
     stroke(&mut a);
-    for tool in [Tool::Box, Tool::Arrow, Tool::Pick] {
+    for tool in [Tool::Line, Tool::Arrow, Tool::Box, Tool::Oval, Tool::Pick] {
         a.action(Use(tool));
+        a.action(Width(4));
         a.render();
         a.damage = None;
-        a.press([150., 130.], 1, 1.);
+        let mut screen = a.pix.clone();
+        let from = if tool == Tool::Pick {
+            [150., 130.]
+        } else {
+            [100., 80.]
+        };
+        a.press(from, 1, 1.);
+        if a.full {
+            a.render();
+        }
+        send_to(&mut screen, &mut a);
+        for to in [[700., 400.], [60., 440.], [790., 50.], [600., 380.]] {
+            a.motion(to, 1.);
+            a.compose();
+            assert!(!a.full);
+            let sent: i32 = a.strips.iter().map(|r| r.2 * r.3).sum();
+            if tool != Tool::Pick {
+                assert!(sent < 752 * 390 / 2, "{tool:?} sends {sent} pixels");
+            }
+            send_to(&mut screen, &mut a);
+            let bad: Vec<_> = (0..screen.data().len() / 4)
+                .filter(|i| screen.data()[i * 4..i * 4 + 4] != a.pix.data()[i * 4..i * 4 + 4])
+                .map(|i| (i % 800, i / 800))
+                .collect();
+            assert!(
+                bad.is_empty(),
+                "{tool:?} {to:?} {} {:?}",
+                bad.len(),
+                &bad[..bad.len().min(6)]
+            );
+        }
+        a.release([600., 380.], 1);
+        if tool != Tool::Pick {
+            assert!(!a.full, "a new shape needs no second drawing");
+        }
+        if a.full {
+            a.render();
+        }
+        send_to(&mut screen, &mut a);
         a.render();
-        a.damage = None;
-        a.motion([500., 300.], 1.);
-        a.motion([230., 200.], 1.);
-        assert!(!a.full);
-        let (_, _, w, h) = a.damage.unwrap();
-        assert!(w < 752 && h < 390);
-        matches_full_render(&mut a);
-        a.release([230., 200.], 1);
+        assert!(screen.data() == a.pix.data(), "{tool:?}");
+    }
+}
+#[test]
+fn held_eraser_removes_along_its_path_and_undoes_at_once() {
+    for button in [1, 3] {
+        let mut a = app();
+        for x in [200., 300., 400.] {
+            a.action(Use(Tool::Line));
+            a.press([x, 100.], 1, 1.);
+            a.release([x, 300.], 1);
+        }
+        a.action(Use(if button == 1 { Tool::Erase } else { Tool::Pen }));
+        a.render();
+        a.press([150., 200.], button, 1.);
+        // One long jump must not skip what lies between.
+        a.motion([350., 200.], 1.);
+        assert_eq!(a.board.objects.len(), 1);
+        a.release([450., 200.], button);
+        assert!(a.board.objects.is_empty());
+        a.motion([500., 200.], 1.);
+        a.action(Undo);
+        assert_eq!(a.board.objects.len(), 3);
     }
 }
 #[test]

@@ -51,7 +51,7 @@ Setiap sorotan bisa dipindahkan dengan V atau dihapus dengan E tanpa merusak isi
 | M, 1 sampai 5 | Stabilo dan ketebalan. Pilih transparansi serta bentuk ujung di bilah bawah. |
 | P, 1 sampai 5 | Pena dan ketebalan. Klik palet untuk memilih warna. |
 | V, Delete | Pilih objek, seret untuk memindahkan, hapus dengan Delete. Klik garis tepi untuk memilih bentuk. |
-| E atau klik kanan | Hapus satu objek utuh. |
+| E atau klik kanan | Hapus satu objek utuh. Tahan dan seret untuk menghapus semua yang dilewati; satu kali Ctrl+Z mengembalikannya. |
 | B | Ember. Klik untuk mengisi area sewarna di bagian kanvas yang terlihat. |
 | C atau kotak warna di kiri bawah | Palet warna, dengan Warna lain untuk warna bebas. |
 | Klik ganda kotak warna | Ubah isi kotak di bilah bawah, untuk pena maupun stabilo. Pilihan disimpan di `~/.config/rdrawen/palet.json`. |

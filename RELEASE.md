@@ -1,6 +1,7 @@
-## Kotak warna bisa diubah
+## Kotak dan elips lebih lancar, penghapus bisa diseret
 
-Klik ganda kotak warna di bilah bawah untuk mengganti warnanya, baik kotak pena maupun stabilo. Perubahan tetap ada setelah aplikasi dibuka lagi.
+- Saat menarik garis, panah, kotak atau elips, layar hanya diperbarui di sepanjang garis tepinya.
+- Tahan penghapus (atau tombol kanan) lalu seret untuk menghapus semua objek yang dilewati. Satu kali Urung mengembalikannya.
 
 ## Coba versi ARMv6
 

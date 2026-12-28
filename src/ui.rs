@@ -4,6 +4,7 @@ use ab_glyph::FontArc;
 mod overlay;
 use overlay::Overlay;
 use std::{
+    collections::BTreeSet,
     path::{Path, PathBuf},
     rc::Rc,
 };
@@ -11,6 +12,7 @@ use tiny_skia::Pixmap;
 pub const LEFT: i32 = 48;
 pub const TOP: i32 = 44;
 pub const FOOT: i32 = 66;
+const TILE: i32 = 8;
 #[derive(PartialEq, Clone, Copy, Debug)]
 pub enum Action {
     New,
@@ -51,6 +53,13 @@ enum Drag {
     Sketch(Item),
     Pan(Pt),
     Move(usize, Pt, Item),
+    /// The eraser is held down with `button`; `done` once it has removed something.
+    Erase {
+        button: u32,
+        last: Pt,
+        moved: bool,
+        done: bool,
+    },
 }
 pub struct App {
     pub board: Board,
@@ -82,8 +91,12 @@ pub struct App {
     pub swatch_file: Option<PathBuf>,
     /// The board without the object being dragged, so a drag only draws that object.
     base: Option<Pixmap>,
-    /// Screen area of the dragged object as last drawn.
-    moving: Option<Area>,
+    /// Screen areas of the dragged object as last drawn.
+    moving: Vec<Area>,
+    /// Small areas to send besides `damage`, such as the edges of a dragged shape.
+    pub strips: Vec<Area>,
+    /// The dragged object moved and is drawn again with the next frame.
+    pub stale: bool,
     /// Only the status bar and the undo buttons need drawing again.
     pub status: bool,
     pub close: bool,
@@ -120,7 +133,9 @@ impl App {
             swatch_click: None,
             swatch_file: None,
             base: None,
-            moving: None,
+            moving: vec![],
+            strips: vec![],
+            stale: false,
             status: false,
             close: false,
             tablet: false,
@@ -274,7 +289,9 @@ impl App {
         };
         g.board(&self.board, &v, self.grid, skip);
         self.base = layered.then(|| g.pix.clone());
-        self.moving = None;
+        self.moving.clear();
+        self.strips.clear();
+        self.stale = false;
         if let Some(Drag::Sketch(Item {
             mark: Mark::Highlight { points, style },
             at,
@@ -288,7 +305,7 @@ impl App {
         } else if let Some(Drag::Sketch(it) | Drag::Move(_, _, it)) = &self.drag {
             g.item(&v, it);
             if layered {
-                self.moving = Some(screen_area(&v, it));
+                self.moving = outline(&v, it);
             }
         }
         if let Some(i) = self.selected.filter(|_| skip.is_none()) {
@@ -353,35 +370,108 @@ impl App {
             self.add_damage(inside);
         }
     }
+    /// Brings the picture up to date with the drag, once per frame.
+    pub fn compose(&mut self) {
+        if std::mem::take(&mut self.stale) && !self.full && !self.move_layer() {
+            self.full = true;
+        }
+    }
     /// Draws a dragged shape or object again over the saved board. False without one.
+    /// Only the pixels along its outline are restored and sent, not all it encloses.
     fn move_layer(&mut self) -> bool {
         let v = self.view();
-        let (Some(base), Some(old)) = (self.base.take(), self.moving) else {
-            return false;
-        };
         let item = match &self.drag {
             Some(Drag::Sketch(it) | Drag::Move(_, _, it)) => it.clone(),
             _ => return false,
         };
-        let new = screen_area(&v, &item);
-        let area = intersect(union(old, new), self.canvas());
-        let (x, y, aw, ah) = area;
-        let stride = self.pix.width() as usize * 4;
-        for row in y..y + ah {
-            let at = row as usize * stride + x as usize * 4;
-            self.pix.data_mut()[at..at + aw as usize * 4]
-                .copy_from_slice(&base.data()[at..at + aw as usize * 4]);
-        }
-        self.on_canvas(union(old, new), |app| {
-            Draw {
-                pix: &mut app.pix,
-                font: &app.font,
+        let Some(base) = self.base.take() else {
+            return false;
+        };
+        let (w, h) = self.size();
+        let canvas = self.canvas();
+        let old = std::mem::take(&mut self.moving);
+        for &area in &old {
+            let (x, y, aw, ah) = intersect(area, canvas);
+            for row in y..y + ah {
+                let at = (row * w + x) as usize * 4;
+                self.pix.data_mut()[at..at + aw as usize * 4]
+                    .copy_from_slice(&base.data()[at..at + aw as usize * 4]);
             }
-            .item(&v, &item)
-        });
+        }
+        let new = outline(&v, &item);
+        // What the object paints on the frame around the canvas is put back.
+        let mut frame = vec![];
+        for &area in &new {
+            let window = intersect(area, (0, 0, w, h));
+            if intersect(window, canvas) == window {
+                continue;
+            }
+            let (x, y, aw, ah) = window;
+            for row in y..y + ah {
+                for col in x..x + aw {
+                    if !contains(canvas, [col as f32, row as f32]) {
+                        let at = (row * w + col) as usize * 4;
+                        let px: [u8; 4] = self.pix.data()[at..at + 4].try_into().unwrap();
+                        frame.push((at, px));
+                    }
+                }
+            }
+        }
+        Draw {
+            pix: &mut self.pix,
+            font: &self.font,
+        }
+        .item(&v, &item);
+        for (at, px) in frame {
+            self.pix.data_mut()[at..at + 4].copy_from_slice(&px);
+        }
+        for &area in old.iter().chain(&new) {
+            let part = intersect(area, canvas);
+            if part.2 > 0 && part.3 > 0 {
+                self.strips.push(part);
+            }
+        }
         self.base = Some(base);
-        self.moving = Some(new);
+        self.moving = new;
         true
+    }
+    /// Removes what the held eraser passes over on its way to `p`.
+    fn erase_to(&mut self, p: Pt) {
+        let Some(Drag::Erase {
+            button,
+            last,
+            moved,
+            mut done,
+        }) = self.drag.take()
+        else {
+            return;
+        };
+        let step = sub(p, last);
+        let far = step[0].abs().max(step[1].abs());
+        // A shaking pen tip must not erase what lies under the object just clicked.
+        let moved = moved || far > 6.;
+        if moved {
+            let v = self.view();
+            let (a, b) = (v.world(last), v.world(p));
+            let samples = (far / 4.).ceil().max(1.) as usize;
+            let points: Vec<Pt> = (0..=samples)
+                .map(|i| add(a, scale(sub(b, a), i as f32 / samples as f32)))
+                .collect();
+            for i in self.board.touched(&points).into_iter().rev() {
+                if !done {
+                    self.mark();
+                    done = true;
+                }
+                self.board.objects.remove(i);
+                self.full = true;
+            }
+        }
+        self.drag = Some(Drag::Erase {
+            button,
+            last: if moved { p } else { last },
+            moved,
+            done,
+        });
     }
     /// After a pen stroke only the object count and the undo buttons differ.
     /// Returns the areas to send to the screen.
@@ -886,9 +976,19 @@ impl App {
             return;
         }
         if button == 3 || self.tool == Tool::Erase {
+            let mut done = false;
             if let Some(i) = self.board.hit(at) {
-                self.remove(i)
+                self.remove(i);
+                done = true;
             }
+            self.full = !quick || done;
+            self.status = true;
+            self.drag = Some(Drag::Erase {
+                button,
+                last: p,
+                moved: false,
+                done,
+            });
             return;
         }
         if button != 1 {
@@ -957,6 +1057,17 @@ impl App {
             });
             self.full = false;
         }
+        // A shape starts on the picture already on screen: nothing to draw again.
+        if quick
+            && matches!(
+                mark,
+                Mark::Segment(_) | Mark::Pointer(_) | Mark::Rectangle(_) | Mark::Ellipse(_)
+            )
+        {
+            self.base = Some(self.pix.clone());
+            self.moving.clear();
+            self.full = false;
+        }
         let (color, size) = if self.tool == Tool::Marker {
             let size = marker::WIDTHS[self.marker.width];
             if quick {
@@ -986,10 +1097,14 @@ impl App {
             self.overlay_motion(p);
             return;
         }
+        if matches!(self.drag, Some(Drag::Erase { .. })) {
+            self.erase_to(p);
+            return;
+        }
         let v = self.view();
         let q = v.world(p);
         match &mut self.drag {
-            None => return,
+            None | Some(Drag::Erase { .. }) => return,
             Some(Drag::Pan(delta)) => self.board.view.origin = sub(p, *delta),
             Some(Drag::Move(_, delta, it)) => it.at = sub(q, *delta),
             Some(Drag::Sketch(it)) => {
@@ -1042,13 +1157,19 @@ impl App {
                 }
             }
         }
-        if !self.full && self.move_layer() {
+        // Many samples arrive per frame; the object is only drawn for the frame.
+        if !self.full && self.base.is_some() {
+            self.stale = true;
             return;
         }
         self.full = true;
     }
     pub fn release(&mut self, p: Pt, button: u32) {
-        if button != 1 && button != 2 {
+        let erasing = match self.drag {
+            Some(Drag::Erase { button, .. }) => Some(button),
+            _ => None,
+        };
+        if button != 1 && button != 2 && erasing != Some(button) {
             return;
         }
         if button == 1 {
@@ -1057,6 +1178,13 @@ impl App {
         if self.overlay.is_some() {
             if button == 1 {
                 self.overlay_release(p);
+            }
+            return;
+        }
+        if let Some(held) = erasing {
+            if held == button {
+                self.erase_to(p);
+                self.drag = None;
             }
             return;
         }
@@ -1070,13 +1198,13 @@ impl App {
             self.motion(p, 1.)
         }
         self.mask = None;
-        self.base = None;
+        self.compose();
+        // A dragged shape is already on screen as it will stay.
+        let layered = self.base.take().is_some();
         match self.drag.take() {
             Some(Drag::Sketch(it)) => {
-                if matches!(it.mark, Mark::Ink(_) | Mark::Highlight { .. })
-                    && !self.full
-                    && self.board.objects.len() < MAX_ITEMS
-                {
+                let drawn = layered || matches!(it.mark, Mark::Ink(_) | Mark::Highlight { .. });
+                if drawn && !self.full && self.board.objects.len() < MAX_ITEMS {
                     self.append(it);
                     self.status = true;
                     return;
@@ -1091,7 +1219,7 @@ impl App {
                 self.selected = Some(i)
             }
             Some(Drag::Pan(_)) => (),
-            None => return,
+            Some(Drag::Erase { .. }) | None => return,
         }
         self.full = true;
     }
@@ -1203,6 +1331,80 @@ fn around(a: Pt, b: Pt, width: f32) -> Area {
 fn screen_area(v: &View, it: &Item) -> Area {
     let (lo, hi) = it.bounds();
     around(v.screen(lo), v.screen(hi), it.size * v.zoom * 9. + 20.)
+}
+/// Small screen areas that together hold every pixel an object paints. Shapes are
+/// followed along their edges, so a large one does not cost its whole inside.
+fn outline(v: &View, it: &Item) -> Vec<Area> {
+    let width = it.size * v.zoom;
+    let at = v.screen(it.at);
+    let end = |d: Pt| add(at, scale(d, v.zoom));
+    // Half the line, plus room for round caps and the soft edge.
+    let margin = width * 0.75 + 2.;
+    let mut tiles = BTreeSet::new();
+    let dot = |tiles: &mut BTreeSet<(i32, i32)>, p: Pt, m: f32| {
+        let cell = |v: f32| (v / TILE as f32).floor() as i32;
+        // Far outside any window; this also bounds the work at high zoom.
+        let near = |v: f32| v.clamp(-64., 2112.);
+        for row in cell(near(p[1] - m))..=cell(near(p[1] + m)) {
+            for col in cell(near(p[0] - m))..=cell(near(p[0] + m)) {
+                tiles.insert((row, col));
+            }
+        }
+    };
+    let along = |tiles: &mut BTreeSet<(i32, i32)>, a: Pt, b: Pt| {
+        let d = sub(b, a);
+        let n = (d[0].abs().max(d[1].abs()) / 4.).ceil().clamp(1., 4096.) as usize;
+        for i in 0..=n {
+            dot(tiles, add(a, scale(d, i as f32 / n as f32)), margin);
+        }
+    };
+    match it.mark {
+        Mark::Segment(d) => along(&mut tiles, at, end(d)),
+        Mark::Pointer(d) => {
+            along(&mut tiles, at, end(d));
+            dot(&mut tiles, end(d), (width * 3.8).max(9.) * 1.2 + margin);
+        }
+        Mark::Rectangle(d) => {
+            let (a, c) = (at, end(d));
+            let (b, e) = ([c[0], a[1]], [a[0], c[1]]);
+            for (from, to) in [(a, b), (b, c), (c, e), (e, a)] {
+                along(&mut tiles, from, to);
+            }
+        }
+        Mark::Ellipse(d) => {
+            let centre = end(scale(d, 0.5));
+            let radius = scale(d, 0.5 * v.zoom);
+            let n = 128;
+            let point = |i: usize| {
+                let t = i as f32 / n as f32 * std::f32::consts::TAU;
+                add(centre, [radius[0] * t.cos(), radius[1] * t.sin()])
+            };
+            for i in 0..n {
+                along(&mut tiles, point(i), point(i + 1));
+            }
+        }
+        _ => return vec![screen_area(v, it)],
+    }
+    // Neighbouring tiles in a row, then equal rows below each other, become one area.
+    let mut rows: Vec<Area> = vec![];
+    for (row, col) in tiles {
+        let (x, y) = (col * TILE, row * TILE);
+        match rows.last_mut() {
+            Some(r) if r.1 == y && r.0 + r.2 == x => r.2 += TILE,
+            _ => rows.push((x, y, TILE, TILE)),
+        }
+    }
+    let mut out: Vec<Area> = vec![];
+    for r in rows {
+        match out
+            .iter_mut()
+            .find(|o| o.0 == r.0 && o.2 == r.2 && o.1 + o.3 == r.1)
+        {
+            Some(o) => o.3 += r.3,
+            None => out.push(r),
+        }
+    }
+    out
 }
 fn tail(s: &str, n: usize) -> String {
     s.chars()

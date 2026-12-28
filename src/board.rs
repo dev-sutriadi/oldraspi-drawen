@@ -275,6 +275,27 @@ impl Board {
             .iter()
             .rposition(|o| o.hit(p, 5. / self.view.zoom))
     }
+    /// Every object that one of `points` hits, lowest first.
+    pub fn touched(&self, points: &[Pt]) -> Vec<usize> {
+        let tol = 5. / self.view.zoom;
+        let lo = points
+            .iter()
+            .fold([f32::MAX; 2], |m, p| [m[0].min(p[0]), m[1].min(p[1])]);
+        let hi = points
+            .iter()
+            .fold([f32::MIN; 2], |m, p| [m[0].max(p[0]), m[1].max(p[1])]);
+        let near = |it: &Item| {
+            let (a, b) = it.bounds();
+            let pad = tol + it.size;
+            (0..2).all(|i| a[i] - pad <= hi[i] && b[i] + pad >= lo[i])
+        };
+        self.objects
+            .iter()
+            .enumerate()
+            .filter(|(_, it)| near(it) && points.iter().any(|&p| it.hit(p, tol)))
+            .map(|(i, _)| i)
+            .collect()
+    }
     pub fn used(&self) -> (usize, usize, usize) {
         self.objects.iter().fold((0, 0, 0), |(a, b, c), it| {
             let (p, q, r) = it.cost();
