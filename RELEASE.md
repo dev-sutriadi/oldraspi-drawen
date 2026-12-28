@@ -1,8 +1,11 @@
-## Stabilo untuk catatan dan gambar
+## Ember, palet warna dan CPU lebih ringan
 
-Tekan **M** atau klik ikon stabilo di bawah pena. Pilih lima warna, transparansi 25%, 50% atau 75%, lebar 8–40 px dan ujung datar atau bulat. Tombol 1–5 mengatur lebar. Tekanan pena mengikuti sumbu XInput 2 jika tersedia.
+- Alat **Ember** (B) mengisi area sewarna di bagian kanvas yang terlihat.
+- **Palet warna** (C atau kotak warna di kiri bawah), termasuk Warna lain untuk warna bebas.
+- Dialog Buka, Simpan dan Simpan perubahan kini sama dengan aplikasi Ruztpi lain.
+- CPU jauh lebih ringan saat mencoret dekat tepi kanvas, menarik bentuk dan memindahkan objek. Menggeser papan belum berubah.
 
-Sorotan tetap rata ketika garis menyilang dalam satu sapuan. Gunakan V untuk memindahkan atau E untuk menghapus satu sorotan. Versi 0.2.0 tetap membuka papan lama. Untuk membuka papan yang memuat sorotan, gunakan versi 0.2.0 atau lebih baru.
+Berkas yang berisi isian ember hanya bisa dibuka dengan 0.3.0 atau lebih baru.
 
 ## Coba versi ARMv6
 

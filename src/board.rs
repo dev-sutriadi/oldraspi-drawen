@@ -40,13 +40,15 @@ pub enum Tool {
     Oval,
     Text,
     Pan,
+    Fill,
 }
 use Tool::*;
-pub const TOOLS: [(Tool, &str, char); 10] = [
+pub const TOOLS: [(Tool, &str, char); 11] = [
     (Pick, "Pilih dan geser", 'v'),
     (Pen, "Pena", 'p'),
     (Marker, "Stabilo", 'm'),
     (Erase, "Hapus objek", 'e'),
+    (Fill, "Ember (isi warna)", 'b'),
     (Line, "Garis", 'l'),
     (Arrow, "Panah", 'a'),
     (Box, "Kotak", 'r'),
@@ -97,6 +99,8 @@ pub enum Mark {
     Ellipse(Pt),
     Label(String),
     Image(Rc<Photo>),
+    /// Bucket fill: runs `[x, y, length]`, each unit `size` wide, counted from `at`.
+    Area(Vec<[u16; 3]>),
 }
 use Mark::*;
 #[derive(Serialize, Deserialize, Clone)]
@@ -122,6 +126,12 @@ impl Item {
                 for i in 0..2 {
                     lo[i] = d[i].min(0.);
                     hi[i] = d[i].max(0.);
+                }
+            }
+            Area(runs) => {
+                for &[x, y, n] in runs {
+                    hi[0] = hi[0].max((x as f32 + n as f32) * self.size);
+                    hi[1] = hi[1].max((y as f32 + 1.) * self.size);
                 }
             }
             Label(t) => {
@@ -191,6 +201,13 @@ impl Item {
                 let radius = len([(d[0] - x) / x, (d[1] - y) / y]);
                 (radius - 1.).abs() * x.abs().min(y.abs()) <= t
             }
+            Area(runs) => runs.iter().any(|&[x, y, n]| {
+                let (left, top) = (x as f32 * self.size, y as f32 * self.size);
+                d[0] >= left
+                    && d[0] < left + n as f32 * self.size
+                    && d[1] >= top
+                    && d[1] < top + self.size
+            }),
             _ => {
                 let (a, b) = self.bounds();
                 (0..2).all(|i| pt[i] >= a[i] - tol && pt[i] <= b[i] + tol)
@@ -200,6 +217,7 @@ impl Item {
     pub fn cost(&self) -> (usize, usize, usize) {
         match &self.mark {
             Ink(p) | Highlight { points: p, .. } => (p.len(), 0, 0),
+            Area(runs) => (runs.len(), 0, 0),
             Image(p) => (
                 0,
                 p.image.as_ref().map_or(0, |v| v.data().len() / 4),
@@ -320,6 +338,7 @@ impl Board {
                 Segment(p) | Pointer(p) | Rectangle(p) | Ellipse(p) if !valid(*p) => {
                     return Err("Koordinat tidak valid".into())
                 }
+                Area(runs) if runs.is_empty() => return Err("Isian tidak valid".into()),
                 Label(t) if t.len() > 512 => return Err("Teks terlalu panjang".into()),
                 _ => (),
             }

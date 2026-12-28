@@ -1,6 +1,8 @@
 use crate::marker::{self, Tip};
 use crate::{board::*, draw::*};
 use ab_glyph::FontArc;
+mod overlay;
+use overlay::Overlay;
 use std::{
     path::{Path, PathBuf},
     rc::Rc,
@@ -31,6 +33,7 @@ pub enum Action {
     Transparency(u8),
     Nib(Tip),
     Use(Tool),
+    Palette,
     Accept,
     Cancel,
 }
@@ -43,7 +46,6 @@ struct Dialog {
     action: Action,
     entry: String,
     at: Pt,
-    confirm: bool,
 }
 enum Drag {
     Sketch(Item),
@@ -66,11 +68,22 @@ pub struct App {
     drag: Option<Drag>,
     selected: Option<usize>,
     dialog: Option<Dialog>,
+    overlay: Option<Overlay>,
+    /// What waits until the save dialog has saved.
+    then: Option<Action>,
+    /// The left button is down.
+    held: bool,
+    last_click: Option<(std::time::Instant, Pt)>,
+    /// The board without the object being dragged, so a drag only draws that object.
+    base: Option<Pixmap>,
+    /// Screen area of the dragged object as last drawn.
+    moving: Option<Area>,
+    /// Only the status bar and the undo buttons need drawing again.
+    pub status: bool,
     pub close: bool,
     pub tablet: bool,
     pub message: String,
     pub full: bool,
-    pub chrome: bool,
     pub damage: Option<Area>,
     remaining: usize,
 }
@@ -92,11 +105,17 @@ impl App {
             drag: None,
             selected: None,
             dialog: None,
+            overlay: None,
+            then: None,
+            held: false,
+            last_click: None,
+            base: None,
+            moving: None,
+            status: false,
             close: false,
             tablet: false,
             message: String::new(),
             full: true,
-            chrome: false,
             damage: None,
             remaining: MAX_POINTS,
         })
@@ -154,7 +173,7 @@ impl App {
         ] {
             out.push(Control((x, 6, bw, 32), a, ""))
         }
-        let dy = ((h - TOP - FOOT - 6) / TOOLS.len() as i32).clamp(22, 42);
+        let dy = ((h - TOP - FOOT - 6) / TOOLS.len() as i32).clamp(20, 42);
         for (i, (tool, _, _)) in TOOLS.iter().enumerate() {
             out.push(Control(
                 (5, TOP + 4 + i as i32 * dy, 37, dy - 3),
@@ -162,6 +181,7 @@ impl App {
                 "",
             ))
         }
+        out.push(Control((8, h - 59, 35, 31), Palette, ""));
         let marker = self.tool == Tool::Marker;
         let step = if marker {
             if w < 640 {
@@ -222,17 +242,29 @@ impl App {
     pub fn render(&mut self) {
         let (w, h) = self.size();
         let v = self.view();
-
-        let mut g = Draw {
-            pix: &mut self.pix,
-            font: &self.font,
-        };
         let skip = if let Some(Drag::Move(i, _, _)) = &self.drag {
             Some(*i)
         } else {
             None
         };
+        let layered = matches!(
+            &self.drag,
+            Some(Drag::Move(..))
+                | Some(Drag::Sketch(Item {
+                    mark: Mark::Segment(_)
+                        | Mark::Pointer(_)
+                        | Mark::Rectangle(_)
+                        | Mark::Ellipse(_),
+                    ..
+                }))
+        );
+        let mut g = Draw {
+            pix: &mut self.pix,
+            font: &self.font,
+        };
         g.board(&self.board, &v, self.grid, skip);
+        self.base = layered.then(|| g.pix.clone());
+        self.moving = None;
         if let Some(Drag::Sketch(Item {
             mark: Mark::Highlight { points, style },
             at,
@@ -244,7 +276,10 @@ impl App {
             mask.stroke(g.pix, v.screen(*at), v.zoom, points);
             self.mask = Some(mask)
         } else if let Some(Drag::Sketch(it) | Drag::Move(_, _, it)) = &self.drag {
-            g.item(&v, it)
+            g.item(&v, it);
+            if layered {
+                self.moving = Some(screen_area(&v, it));
+            }
         }
         if let Some(i) = self.selected.filter(|_| skip.is_none()) {
             let (a, b) = self.board.objects[i].bounds();
@@ -268,118 +303,112 @@ impl App {
         }
         self.render_chrome();
         self.full = false;
-        self.chrome = false;
+        self.status = false;
         self.damage = Some((0, 0, w, h));
     }
-    pub fn render_chrome(&mut self) {
+    /// The part of the window that shows the board, without the frame around it.
+    fn canvas(&self) -> Area {
         let (w, h) = self.size();
-        let controls = self.controls();
-        let popup = self.popup();
-        let buttons = self.buttons();
-        let v = self.view();
-        let mut g = Draw {
-            pix: &mut self.pix,
-            font: &self.font,
-        };
-        g.rect((0, 0, w, TOP), FACE);
-        g.rect((0, TOP, LEFT, h - TOP), FACE);
-        g.rect((0, h - FOOT, w, FOOT), FACE);
-        g.bevel((LEFT - 2, TOP - 2, w - LEFT + 2, h - TOP - FOOT + 4), true);
-        if w >= 914 {
-            g.rect((5, 6, 133, 32), NAVY);
-            g.line([15., 29.], [24., 15.], 3., 0xffcd55);
-            g.line([22., 28.], [31., 18.], 2., WHITE);
-            g.text(35, 14, "Ruztpi Drawen", 15., WHITE);
-        }
-        let marker = self.tool == Tool::Marker;
-        let (color, width, palette) = if marker {
-            (self.marker.color, self.marker.width, &marker::COLORS[..])
-        } else {
-            (self.color, self.width, &COLORS[..])
-        };
-        if marker && w >= 790 {
-            g.text(219, h - 51, "Transparansi", 15., INK);
-        }
-        if marker && w >= 890 {
-            g.text(w - 264, h - 51, "Tebal (px)", 15., INK);
-        }
-        g.rect((8, h - 59, 35, 31), color);
-        g.bevel((8, h - 59, 35, 31), true);
-        for Control(area @ (x, y, bw, bh), a, t) in controls {
-            let cx = x + bw / 2;
-            let cy = y + bh / 2;
-            let on = a == Use(self.tool)
-                || a == Grid && self.grid
-                || a == Width(width)
-                || a == Transparency(self.marker.style.transparency)
-                || a == Nib(self.marker.style.tip);
-            g.button(area, on);
-            match a {
-                Action::Color(i) => {
-                    g.rect(area, palette[i]);
-                    g.bevel(area, true);
-                    if palette[i] == color {
-                        g.frame((x - 2, y - 2, bw + 4, bh + 4), INK);
-                        g.frame((x + 1, y + 1, bw - 2, bh - 2), WHITE)
-                    }
-                }
-                Transparency(t) => {
-                    g.text(cx - 13, cy - 7, &format!("{t}%"), 14., INK);
-                }
-                Nib(tip) => {
-                    let nx = if bw > 40 { x + 12 } else { cx };
-                    if tip == Tip::Flat {
-                        g.rect((nx - 5, cy - 5, 10, 10), INK)
-                    } else {
-                        g.dot([nx as f32, cy as f32], 5., INK)
-                    }
-                    if bw > 40 {
-                        g.text(
-                            x + 22,
-                            cy - 7,
-                            if tip == Tip::Flat { "Datar" } else { "Bulat" },
-                            14.,
-                            INK,
-                        );
-                    }
-                }
-                Width(i) if marker => {
-                    let n = marker::WIDTHS[i] as u8;
-                    g.text(
-                        cx - if i == 0 { 4 } else { 8 },
-                        cy - 8,
-                        &n.to_string(),
-                        15.,
-                        INK,
-                    );
-                }
-                Width(i) => g.dot([cx as f32, cy as f32], (WIDTHS[i] / 2.).max(1.), INK),
-                Reset => {
-                    let s = format!("{:.0}%", v.zoom * 100.);
-                    g.text(cx - 4 * s.len() as i32, cy - 8, &s, 15., INK);
-                }
-                _ => {
-                    let disabled = (a == Undo || a == Redo) && !self.history.available(a == Redo);
-                    icon(
-                        &mut g,
-                        a,
-                        if t.is_empty() { cx } else { x + 16 },
-                        cy,
-                        disabled,
-                    );
-                    if !t.is_empty() {
-                        g.text(
-                            x + 30,
-                            cy - 8,
-                            t,
-                            15.,
-                            if disabled { 0x777777 } else { INK },
-                        );
+        (LEFT, TOP, w - LEFT - 1, h - TOP - FOOT)
+    }
+    pub fn add_damage(&mut self, r: Area) {
+        self.damage = Some(match self.damage {
+            None => r,
+            Some(old) => union(old, r),
+        });
+    }
+    /// Draws on the canvas only: whatever `draw` paints of `r` outside it is put back.
+    fn on_canvas(&mut self, r: Area, draw: impl FnOnce(&mut Self)) {
+        let (w, h) = self.size();
+        let window = intersect(r, (0, 0, w, h));
+        let inside = intersect(window, self.canvas());
+        let mut saved = vec![];
+        if inside != window {
+            let (x, y, rw, rh) = window;
+            for row in y..y + rh {
+                for col in x..x + rw {
+                    if !contains(inside, [col as f32, row as f32]) {
+                        let at = (row * w + col) as usize * 4;
+                        let px: [u8; 4] = self.pix.data()[at..at + 4].try_into().unwrap();
+                        saved.push((at, px));
                     }
                 }
             }
         }
+        draw(self);
+        for (at, px) in saved {
+            self.pix.data_mut()[at..at + 4].copy_from_slice(&px);
+        }
+        if inside.2 > 0 && inside.3 > 0 {
+            self.add_damage(inside);
+        }
+    }
+    /// Draws a dragged shape or object again over the saved board. False without one.
+    fn move_layer(&mut self) -> bool {
+        let v = self.view();
+        let (Some(base), Some(old)) = (self.base.take(), self.moving) else {
+            return false;
+        };
+        let item = match &self.drag {
+            Some(Drag::Sketch(it) | Drag::Move(_, _, it)) => it.clone(),
+            _ => return false,
+        };
+        let new = screen_area(&v, &item);
+        let area = intersect(union(old, new), self.canvas());
+        let (x, y, aw, ah) = area;
+        let stride = self.pix.width() as usize * 4;
+        for row in y..y + ah {
+            let at = row as usize * stride + x as usize * 4;
+            self.pix.data_mut()[at..at + aw as usize * 4]
+                .copy_from_slice(&base.data()[at..at + aw as usize * 4]);
+        }
+        self.on_canvas(union(old, new), |app| {
+            Draw {
+                pix: &mut app.pix,
+                font: &app.font,
+            }
+            .item(&v, &item)
+        });
+        self.base = Some(base);
+        self.moving = Some(new);
+        true
+    }
+    /// After a pen stroke only the object count and the undo buttons differ.
+    /// Returns the areas to send to the screen.
+    pub fn render_status(&mut self) -> Vec<Area> {
+        self.status = false;
+        let mut areas = vec![];
+        for Control(r, a, t) in self.controls() {
+            if matches!(a, Undo | Redo) {
+                let v = self.view();
+                self.draw_control(r, a, t, &v);
+                areas.push(r);
+            }
+        }
+        let (w, h) = self.size();
+        let bar = (3, h - 23, w - 300, 21);
+        Draw {
+            pix: &mut self.pix,
+            font: &self.font,
+        }
+        .rect(bar, FACE);
+        self.draw_status();
+        areas.push(bar);
+        areas
+    }
+    fn draw_status(&mut self) {
+        let (w, h) = self.size();
+        let marker = self.tool == Tool::Marker;
+        let width = if marker {
+            self.marker.width
+        } else {
+            self.width
+        };
         let (_, tool, key) = TOOLS.iter().find(|it| it.0 == self.tool).unwrap();
+        let mut g = Draw {
+            pix: &mut self.pix,
+            font: &self.font,
+        };
         let detail = if self.message.is_empty() && marker {
             if w < 640 {
                 format!(
@@ -416,6 +445,49 @@ impl App {
             14.,
             INK,
         );
+    }
+    pub fn render_chrome(&mut self) {
+        let (w, h) = self.size();
+        let controls = self.controls();
+        let popup = self.popup();
+        let buttons = self.buttons();
+        let v = self.view();
+        let mut g = Draw {
+            pix: &mut self.pix,
+            font: &self.font,
+        };
+        g.rect((0, 0, w, TOP), FACE);
+        g.rect((0, TOP, LEFT, h - TOP), FACE);
+        g.rect((0, h - FOOT, w, FOOT), FACE);
+        g.bevel((LEFT - 2, TOP - 2, w - LEFT + 2, h - TOP - FOOT + 4), true);
+        if w >= 914 {
+            g.rect((5, 6, 133, 32), NAVY);
+            g.line([15., 29.], [24., 15.], 3., 0xffcd55);
+            g.line([22., 28.], [31., 18.], 2., WHITE);
+            g.text(35, 14, "Ruztpi Drawen", 15., WHITE);
+        }
+        let marker = self.tool == Tool::Marker;
+        let color = if marker {
+            self.marker.color
+        } else {
+            self.color
+        };
+        if marker && w >= 790 {
+            g.text(219, h - 51, "Transparansi", 15., INK);
+        }
+        if marker && w >= 890 {
+            g.text(w - 264, h - 51, "Tebal (px)", 15., INK);
+        }
+        g.rect((8, h - 59, 35, 31), color);
+        g.bevel((8, h - 59, 35, 31), true);
+        for Control(area, a, t) in controls {
+            self.draw_control(area, a, t, &v);
+        }
+        self.draw_status();
+        let mut g = Draw {
+            pix: &mut self.pix,
+            font: &self.font,
+        };
         g.bevel((w - 294, h - 23, 168, 21), true);
         g.dot(
             [(w - 282) as f32, (h - 13) as f32],
@@ -440,24 +512,16 @@ impl App {
             g.rect((x + 4, y + 4, bw, bh), 0x697481);
             g.button(popup, false);
             g.rect((x + 3, y + 3, bw - 6, 26), NAVY);
-            let title = if d.confirm {
-                "Konfirmasi"
+            let title = if d.action == Help {
+                "Ruztpi Drawen   •   Bantuan"
             } else {
-                match d.action {
-                    Help => "Ruztpi Drawen   •   Bantuan",
-                    Write => "Tambahkan teks",
-                    Open => "Buka papan",
-                    SaveAs => "Simpan papan sebagai",
-                    Insert => "Sisipkan gambar PNG",
-                    Export => "Ekspor tampilan tanpa kisi",
-                    _ => "Ruztpi Drawen",
-                }
+                "Tambahkan teks"
             };
             g.text(x + 12, y + 7, title, 17., WHITE);
             if d.action == Help {
                 for (i, s) in [
                     "V   Pilih dan pindahkan       P   Pena       E   Hapus objek",
-                    "M   Stabilo      1–5   Ketebalan      Pilih ujung di bawah",
+                    "M   Stabilo    1–5   Ketebalan    B   Ember    C   Warna",
                     "L   Garis      A   Panah      R   Kotak      O   Elips      T   Teks",
                     "H / tombol tengah   Geser papan     Roda   Perbesar",
                     "Delete   Hapus pilihan      Esc   Batal      G   Kisi titik",
@@ -471,28 +535,11 @@ impl App {
                 {
                     g.text(x + 16, y + 40 + i as i32 * 23, s, 15., INK);
                 }
-            } else if d.confirm {
-                g.text(
-                    x + 16,
-                    y + 44,
-                    if matches!(d.action, New | Open | Quit) {
-                        "Buang perubahan yang belum disimpan?"
-                    } else {
-                        "Timpa berkas yang sudah ada?"
-                    },
-                    17.,
-                    INK,
-                );
-                g.text(x + 16, y + 70, &tail(&d.entry, 53), 14., INK);
             } else {
                 g.text(
                     x + 16,
                     y + 37,
-                    if d.action == Write {
-                        "Teks satu baris • Enter untuk menaruh di papan"
-                    } else {
-                        "Nama atau lokasi berkas • Tab untuk melengkapi"
-                    },
+                    "Teks satu baris • Enter untuk menaruh di papan",
                     15.,
                     INK,
                 );
@@ -501,15 +548,98 @@ impl App {
                 let end = g.text(x + 22, y + 67, &tail(&d.entry, 46), 16., INK);
                 g.rect((end + 1, y + 66, 1, 18), INK);
             }
-            for Control(r, a, t) in buttons {
+            for Control(r, _, t) in buttons {
                 g.button(r, false);
+                g.text(r.0 + 21, r.1 + 6, t, 16., INK);
+            }
+        }
+        self.draw_overlay();
+    }
+    fn draw_control(&mut self, area: Area, a: Action, t: &str, v: &View) {
+        if a == Palette {
+            return;
+        }
+        let (x, y, bw, bh) = area;
+        let marker = self.tool == Tool::Marker;
+        let (color, width, palette) = if marker {
+            (self.marker.color, self.marker.width, &marker::COLORS[..])
+        } else {
+            (self.color, self.width, &COLORS[..])
+        };
+        let mut g = Draw {
+            pix: &mut self.pix,
+            font: &self.font,
+        };
+        let cx = x + bw / 2;
+        let cy = y + bh / 2;
+        let on = a == Use(self.tool)
+            || a == Grid && self.grid
+            || a == Width(width)
+            || a == Transparency(self.marker.style.transparency)
+            || a == Nib(self.marker.style.tip);
+        g.button(area, on);
+        match a {
+            Action::Color(i) => {
+                g.rect(area, palette[i]);
+                g.bevel(area, true);
+                if palette[i] == color {
+                    g.frame((x - 2, y - 2, bw + 4, bh + 4), INK);
+                    g.frame((x + 1, y + 1, bw - 2, bh - 2), WHITE)
+                }
+            }
+            Transparency(t) => {
+                g.text(cx - 13, cy - 7, &format!("{t}%"), 14., INK);
+            }
+            Nib(tip) => {
+                let nx = if bw > 40 { x + 12 } else { cx };
+                if tip == Tip::Flat {
+                    g.rect((nx - 5, cy - 5, 10, 10), INK)
+                } else {
+                    g.dot([nx as f32, cy as f32], 5., INK)
+                }
+                if bw > 40 {
+                    g.text(
+                        x + 22,
+                        cy - 7,
+                        if tip == Tip::Flat { "Datar" } else { "Bulat" },
+                        14.,
+                        INK,
+                    );
+                }
+            }
+            Width(i) if marker => {
+                let n = marker::WIDTHS[i] as u8;
                 g.text(
-                    r.0 + 21,
-                    r.1 + 6,
-                    if d.confirm && a == Accept { "Ya" } else { t },
-                    16.,
+                    cx - if i == 0 { 4 } else { 8 },
+                    cy - 8,
+                    &n.to_string(),
+                    15.,
                     INK,
                 );
+            }
+            Width(i) => g.dot([cx as f32, cy as f32], (WIDTHS[i] / 2.).max(1.), INK),
+            Reset => {
+                let s = format!("{:.0}%", v.zoom * 100.);
+                g.text(cx - 4 * s.len() as i32, cy - 8, &s, 15., INK);
+            }
+            _ => {
+                let disabled = (a == Undo || a == Redo) && !self.history.available(a == Redo);
+                icon(
+                    &mut g,
+                    a,
+                    if t.is_empty() { cx } else { x + 16 },
+                    cy,
+                    disabled,
+                );
+                if !t.is_empty() {
+                    g.text(
+                        x + 30,
+                        cy - 8,
+                        t,
+                        15.,
+                        if disabled { 0x777777 } else { INK },
+                    );
+                }
             }
         }
     }
@@ -556,7 +686,9 @@ impl App {
         self.full = true;
         self.message.clear();
         self.mask = None;
+        self.base = None;
         if a == Cancel {
+            self.close_overlay();
             self.dialog = None;
             self.drag = None;
             self.selected = None;
@@ -570,12 +702,7 @@ impl App {
         }
         self.drag = None;
         if self.dirty && matches!(a, New | Open | Quit) {
-            self.dialog = Some(Dialog {
-                action: a,
-                entry: self.title(),
-                at: [0.; 2],
-                confirm: true,
-            });
+            self.ask_save(a);
             return;
         }
         self.execute(a)
@@ -611,100 +738,87 @@ impl App {
                 },
             ),
             Grid => self.grid = !self.grid,
-            Save if self.file.is_some() => match self.board.save(self.file.as_ref().unwrap()) {
-                Ok(()) => {
-                    self.dirty = false;
-                    self.message = "Papan disimpan".into()
-                }
-                Err(e) => self.message = e.to_string(),
-            },
-            Save | SaveAs | Open | Insert | Export | Help => {
-                let folder = self
-                    .file
-                    .as_ref()
-                    .and_then(|p| p.parent())
-                    .map(|p| {
-                        if p.as_os_str().is_empty() {
-                            PathBuf::from(".")
-                        } else {
-                            p.to_owned()
-                        }
-                    })
-                    .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
-                    .unwrap_or_else(|| ".".into());
-                let entry = format!("{}/", folder.to_string_lossy());
-                let at = sub(center, [100., 80.]);
+            Save if self.file.is_some() => {
+                self.save_current();
+            }
+            Save | SaveAs => self.open_files(SaveAs),
+            Open | Insert | Export => self.open_files(a),
+            Palette => self.open_palette(),
+            Help => {
                 self.dialog = Some(Dialog {
-                    action: if a == Save { SaveAs } else { a },
-                    entry,
-                    at,
-                    confirm: false,
-                });
+                    action: a,
+                    entry: String::new(),
+                    at: center,
+                })
             }
             _ => (),
         }
     }
-    fn accept(&mut self) -> Result<()> {
-        let Some(mut d) = self.dialog.take() else {
-            return Ok(());
-        };
-        if matches!(d.action, New | Quit | Open) && d.confirm {
-            self.execute(d.action);
-            return Ok(());
-        }
-        if d.action == Write {
-            if !d.entry.trim().is_empty() {
-                self.append(Item {
-                    at: d.at,
-                    color: self.color,
-                    size: [16., 21., 28., 38., 54.][self.width],
-                    mark: Mark::Label(d.entry),
-                })
-            }
-            return Ok(());
-        }
-        if d.action == Help {
-            return Ok(());
-        }
-        if d.entry.is_empty() || d.entry.ends_with('/') {
-            self.dialog = Some(d);
-            return Ok(());
-        }
-        let mut path = PathBuf::from(&d.entry);
-        let ext = if matches!(d.action, Open | SaveAs) {
-            "rdrawen"
-        } else {
-            "png"
-        };
-        if path.extension().is_none() {
-            path.set_extension(ext);
-        }
-        if matches!(d.action, SaveAs | Export) && path.exists() && !d.confirm {
-            d.entry = path.to_string_lossy().into_owned();
-            d.confirm = true;
-            self.dialog = Some(d);
-            return Ok(());
-        }
-        match d.action {
-            SaveAs => {
-                self.board.save(&path)?;
-                self.file = Some(path);
+    fn save_current(&mut self) -> bool {
+        let Some(path) = &self.file else { return false };
+        match self.board.save(path) {
+            Ok(()) => {
                 self.dirty = false;
-                self.message = "Papan disimpan".into()
+                self.message = "Papan disimpan".into();
+                true
             }
-            Open => self.open(path)?,
-            Export => {
-                self.export(&path)?;
-                self.message = "PNG disimpan".into()
+            Err(e) => {
+                self.message = format!("Gagal: {e}");
+                false
             }
-            Insert => {
-                let img = self.board.image(&path, d.at, 400. / self.board.view.zoom)?;
-                self.append(img);
-                self.tool = Tool::Pick;
-            }
-            _ => (),
+        }
+    }
+    fn accept(&mut self) -> Result<()> {
+        let Some(d) = self.dialog.take() else {
+            return Ok(());
+        };
+        if d.action == Write && !d.entry.trim().is_empty() {
+            self.append(Item {
+                at: d.at,
+                color: self.color,
+                size: [16., 21., 28., 38., 54.][self.width],
+                mark: Mark::Label(d.entry),
+            })
         }
         Ok(())
+    }
+    /// Bucket: fills the area of one colour around `p`, as far as the canvas shows it.
+    fn fill(&mut self, p: Pt) {
+        let left = MAX_POINTS - self.board.used().0;
+        let v = self.view();
+        let mut layer = self.pix.clone();
+        Draw {
+            pix: &mut layer,
+            font: &self.font,
+        }
+        .board(&self.board, &v, false, None);
+        let seed = (p[0] as i32, p[1] as i32);
+        let (w, h) = self.size();
+        let visible = (LEFT, TOP, w - LEFT, h - TOP - FOOT);
+        let runs = crate::fill::region(&layer, visible, seed);
+        let Some(x0) = runs.iter().map(|r| r[0]).min() else {
+            return;
+        };
+        let y0 = runs[0][1];
+        if runs.len() > left {
+            self.message = "Area terlalu rumit untuk diisi".into();
+            return;
+        }
+        let at = (seed.1 as u32 * layer.width() + seed.0 as u32) as usize * 4;
+        let c = self.color;
+        if layer.data()[at..at + 3] == [(c >> 16) as u8, (c >> 8) as u8, c as u8] {
+            return;
+        }
+        self.append(Item {
+            at: v.world([x0 as f32, y0 as f32]),
+            color: c,
+            size: 1. / v.zoom,
+            mark: Mark::Area(
+                runs.iter()
+                    .map(|&[x, y, n]| [(x - x0) as u16, (y - y0) as u16, n as u16])
+                    .collect(),
+            ),
+        });
     }
     fn zoom(&mut self, pos: Pt, k: f32) {
         self.board.view.zoom_at(
@@ -714,6 +828,13 @@ impl App {
         self.full = true
     }
     pub fn press(&mut self, p: Pt, button: u32, pressure: f32) {
+        if button == 1 {
+            self.held = true;
+        }
+        if self.overlay.is_some() {
+            self.overlay_press(p, button);
+            return;
+        }
         if self.dialog.is_some() {
             for Control(r, a, _) in self.buttons() {
                 if contains(r, p) {
@@ -742,7 +863,7 @@ impl App {
             self.zoom(p, if button == 4 { 1.25 } else { 0.8 });
             return;
         }
-        let quick = !self.full && self.damage.is_none() && self.selected.is_none();
+        let quick = !self.full && self.selected.is_none();
         self.message.clear();
         self.full = true;
         self.selected = None;
@@ -774,8 +895,11 @@ impl App {
                     action: Write,
                     entry: String::new(),
                     at,
-                    confirm: false,
                 });
+                return;
+            }
+            Tool::Fill => {
+                self.fill(p);
                 return;
             }
             Tool::Pen | Tool::Marker => {
@@ -804,35 +928,34 @@ impl App {
             let radius =
                 crate::draw::pressure(WIDTHS[self.width] * self.board.view.zoom, pressure) * 0.5;
             let pad = radius.ceil() as i32 + 2;
-            let x = p[0] as i32 - pad;
-            let y = p[1] as i32 - pad;
-            let extent = pad * 2 + 1;
-            if x >= LEFT && y >= TOP && x + extent <= w && y + extent <= h - FOOT {
+            let dot = (
+                p[0] as i32 - pad,
+                p[1] as i32 - pad,
+                pad * 2 + 1,
+                pad * 2 + 1,
+            );
+            let color = self.color;
+            self.on_canvas(dot, |app| {
                 Draw {
-                    pix: &mut self.pix,
-                    font: &self.font,
+                    pix: &mut app.pix,
+                    font: &app.font,
                 }
-                .dot(p, radius, self.color);
-                self.damage = Some((x, y, extent, extent));
-                self.full = false;
-            }
+                .dot(p, radius, color)
+            });
+            self.full = false;
         }
         let (color, size) = if self.tool == Tool::Marker {
             let size = marker::WIDTHS[self.marker.width];
             if quick {
-                let mut mask = marker::Mask::new(
-                    &self.pix,
-                    self.marker.color,
-                    size * self.board.view.zoom,
-                    self.marker.style,
-                );
+                let width = size * self.board.view.zoom;
+                let mut mask =
+                    marker::Mask::new(&self.pix, self.marker.color, width, self.marker.style);
                 let pos = self.view().screen(at);
-                let (x, y, r, b) = mask.segment(&mut self.pix, pos, pos, pressure, pressure);
-                if x >= LEFT && y >= TOP && x + r <= w && y + b <= h - FOOT {
-                    self.damage = Some((x, y, r, b));
-                    self.full = false;
-                    self.mask = Some(mask);
-                }
+                self.on_canvas(around(pos, pos, width), |app| {
+                    mask.segment(&mut app.pix, pos, pos, pressure, pressure);
+                });
+                self.full = false;
+                self.mask = Some(mask);
             }
             (self.marker.color, size)
         } else {
@@ -846,9 +969,12 @@ impl App {
         }));
     }
     pub fn motion(&mut self, p: Pt, level: f32) {
+        if self.overlay.is_some() {
+            self.overlay_motion(p);
+            return;
+        }
         let v = self.view();
         let q = v.world(p);
-        let (w, h) = self.size();
         match &mut self.drag {
             None => return,
             Some(Drag::Pan(delta)) => self.board.view.origin = sub(p, *delta),
@@ -867,44 +993,33 @@ impl App {
                         points.push([d[0], d[1], level]);
                         // Between pen samples only transmit the dirty strip; keep all samples.
                         if !self.full {
-                            let r = if let Some(mask) = &mut self.mask {
-                                mask.segment(
-                                    &mut self.pix,
-                                    a,
-                                    add(v.screen(it.at), scale(d, v.zoom)),
-                                    prev,
-                                    level,
-                                )
-                            } else {
-                                let width = pressure(it.size * v.zoom, (prev + level) * 0.5);
-                                Draw {
-                                    pix: &mut self.pix,
-                                    font: &self.font,
-                                }
-                                .segment(a, p, width, it.color)
+                            let (color, size) = (it.color, it.size * v.zoom);
+                            let b = add(v.screen(it.at), scale(d, v.zoom));
+                            let mask = self.mask.take();
+                            let area = match mask {
+                                Some(_) => around(a, b, size),
+                                None => around(a, p, size),
                             };
-                            if r.2 > 0
-                                && r.3 > 0
-                                && r.0 >= LEFT
-                                && r.1 >= TOP
-                                && r.0 + r.2 <= w
-                                && r.1 + r.3 <= h - FOOT
-                            {
-                                self.damage = Some(match self.damage {
-                                    None => r,
-                                    Some((x, y, b, c)) => {
-                                        let left = x.min(r.0);
-                                        let top = y.min(r.1);
-                                        (
-                                            left,
-                                            top,
-                                            (x + b).max(r.0 + r.2) - left,
-                                            (y + c).max(r.1 + r.3) - top,
-                                        )
+                            let mut mask = mask;
+                            self.on_canvas(area, |app| match &mut mask {
+                                Some(mask) => {
+                                    mask.segment(&mut app.pix, a, b, prev, level);
+                                }
+                                None => {
+                                    Draw {
+                                        pix: &mut app.pix,
+                                        font: &app.font,
                                     }
-                                });
-                                return;
-                            }
+                                    .segment(
+                                        a,
+                                        p,
+                                        pressure(size, (prev + level) * 0.5),
+                                        color,
+                                    );
+                                }
+                            });
+                            self.mask = mask;
+                            return;
                         }
                     }
                     Mark::Segment(b) | Mark::Pointer(b) | Mark::Ellipse(b) | Mark::Rectangle(b) => {
@@ -914,10 +1029,22 @@ impl App {
                 }
             }
         }
+        if !self.full && self.move_layer() {
+            return;
+        }
         self.full = true;
     }
     pub fn release(&mut self, p: Pt, button: u32) {
         if button != 1 && button != 2 {
+            return;
+        }
+        if button == 1 {
+            self.held = false;
+        }
+        if self.overlay.is_some() {
+            if button == 1 {
+                self.overlay_release(p);
+            }
             return;
         }
         if !matches!(
@@ -930,6 +1057,7 @@ impl App {
             self.motion(p, 1.)
         }
         self.mask = None;
+        self.base = None;
         match self.drag.take() {
             Some(Drag::Sketch(it)) => {
                 if matches!(it.mark, Mark::Ink(_) | Mark::Highlight { .. })
@@ -937,7 +1065,7 @@ impl App {
                     && self.board.objects.len() < MAX_ITEMS
                 {
                     self.append(it);
-                    self.chrome = true;
+                    self.status = true;
                     return;
                 }
                 self.append(it)
@@ -955,6 +1083,10 @@ impl App {
         self.full = true;
     }
     pub fn key(&mut self, sym: u32, ctrl: bool, shift: bool) {
+        if self.overlay.is_some() {
+            self.overlay_key(sym, ctrl, shift);
+            return;
+        }
         if sym == 0xff1b {
             self.action(Cancel);
             return;
@@ -965,40 +1097,13 @@ impl App {
                 self.action(Accept);
                 return;
             }
-            if d.confirm || d.action == Help {
+            if d.action == Help {
                 return;
             }
             if sym == 0xff08 {
                 d.entry.pop();
             } else if ctrl && matches!(sym, 97 | 117) {
                 d.entry.clear()
-            } else if sym == 0xff09 && d.action != Write {
-                let (dir, prefix) = d.entry.rsplit_once('/').unwrap_or((".", &d.entry));
-                let mut names = std::fs::read_dir(if dir.is_empty() { "/" } else { dir })
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                    .map(|e| e.path())
-                    .filter(|p| {
-                        p.file_name()
-                            .is_some_and(|n| n.to_string_lossy().starts_with(prefix))
-                            && (p.is_dir()
-                                || p.extension().is_some_and(|ext| {
-                                    ext == if matches!(d.action, Open | SaveAs) {
-                                        "rdrawen"
-                                    } else {
-                                        "png"
-                                    }
-                                }))
-                    })
-                    .collect::<Vec<_>>();
-                names.sort();
-                if let Some(path) = names.first() {
-                    d.entry = path.to_string_lossy().into_owned();
-                    if path.is_dir() {
-                        d.entry.push('/')
-                    }
-                }
             } else if !ctrl && d.entry.len() < 508 {
                 if let Some(c) = char::from_u32(sym) {
                     if (32..=126).contains(&sym) || (160..=255).contains(&sym) {
@@ -1043,6 +1148,7 @@ impl App {
         } else {
             match ch {
                 'g' => self.action(Grid),
+                'c' => self.action(Palette),
                 '-' => self.action(Less),
                 '=' | '+' => self.action(More),
                 '0' => self.action(Reset),
@@ -1051,6 +1157,39 @@ impl App {
             }
         }
     }
+}
+fn union((x, y, w, h): Area, (a, b, c, d): Area) -> Area {
+    let (left, top) = (x.min(a), y.min(b));
+    (
+        left,
+        top,
+        (x + w).max(a + c) - left,
+        (y + h).max(b + d) - top,
+    )
+}
+fn intersect((x, y, w, h): Area, (a, b, c, d): Area) -> Area {
+    let (left, top) = (x.max(a), y.max(b));
+    (
+        left,
+        top,
+        ((x + w).min(a + c) - left).max(0),
+        ((y + h).min(b + d) - top).max(0),
+    )
+}
+/// Everything a stroke of `width` from `a` to `b` can touch.
+fn around(a: Pt, b: Pt, width: f32) -> Area {
+    let margin = (width / 2.).ceil() as i32 + 2;
+    (
+        a[0].min(b[0]).floor() as i32 - margin,
+        a[1].min(b[1]).floor() as i32 - margin,
+        (a[0] - b[0]).abs().ceil() as i32 + 2 * margin + 1,
+        (a[1] - b[1]).abs().ceil() as i32 + 2 * margin + 1,
+    )
+}
+/// Everything an object can touch on screen, arrow heads included.
+fn screen_area(v: &View, it: &Item) -> Area {
+    let (lo, hi) = it.bounds();
+    around(v.screen(lo), v.screen(hi), it.size * v.zoom * 9. + 20.)
 }
 fn tail(s: &str, n: usize) -> String {
     s.chars()
@@ -1144,6 +1283,15 @@ fn icon(g: &mut Draw, a: Action, x: i32, y: i32, disabled: bool) {
                 g.line(p(-5, 4), p(5, -5), 8., 0xf58288);
                 g.line(p(-5, 4), p(-3, 2), 8., WHITE);
                 g.rect(r(-7, 9, 17, 1), c)
+            }
+            Tool::Fill => {
+                g.line(p(-8, -1), p(0, -9), 2., c);
+                g.line(p(0, -9), p(7, -2), 2., c);
+                g.line(p(7, -2), p(-1, 6), 2., c);
+                g.line(p(-1, 6), p(-8, -1), 2., c);
+                g.line(p(-5, -1), p(5, -2), 2., BLUE);
+                g.line(p(-4, 1), p(2, 1), 4., BLUE);
+                g.dot(p(8, 6), 2.6, BLUE)
             }
             Tool::Line => g.line(p(-8, 8), p(8, -8), 2.4, c),
             Tool::Arrow => g.arrow(p(-8, 8), p(8, -8), 2.4, BLUE),
